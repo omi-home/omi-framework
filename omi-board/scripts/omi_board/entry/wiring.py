@@ -26,6 +26,7 @@ from ..field_feedback.use_cases.handle_report import list_reports as list_report
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
+from ..items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
 from ..items.ports import Ports
@@ -134,7 +135,8 @@ class _CoordinationLocks:
 
 
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
-    return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn))
+    return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn),
+                 deleted=SqliteDeletedItems(conn))
 
 
 class _PlansItems:

@@ -11,6 +11,7 @@ from omi_board.entry.wiring import (coordination_ports, documents_ports, field_f
                                     items_ports, milestones_ports, plans_ports)
 from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
 from omi_board.findings.adapters.sqlite_findings import SqliteFindings
+from omi_board.items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
 from omi_board.plans.adapters.repo_files import RepoFiles
@@ -31,6 +32,7 @@ def test_items_ports_binds_sqlite(conn):
     ports = items_ports(conn)
     assert isinstance(ports.items, SqliteItems)
     assert isinstance(ports.templates, TemplateFiles)
+    assert isinstance(ports.deleted, SqliteDeletedItems)
     assert hasattr(ports.locks, "unlock")
     assert not hasattr(ports.templates, "root")
     with transaction(conn):

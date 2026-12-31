@@ -6,6 +6,8 @@ from helpers import make_root
 from omi_board.entry.wiring import items_ports
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.delete_items import delete_items
+from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -162,3 +164,16 @@ def test_depends_on_leaves_out_a_report_moved_by_the_upgrade(tmp_path):
         assert repo.item_dict(repo.get_item("OMI-1"))["depends_on"] == []
     finally:
         conn.close()
+
+
+def test_next_number_stays_above_the_deleted_items(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "A")
+        add_item(p, "OMI", "task", "B")
+        set_fields(p, "OMI-2", "main", status="cancelled", reason="dropped")
+    assert delete_items(p, ["OMI-2"], False, "dropped", "main") == ["OMI-2"]
+    with transaction(conn):
+        assert repo.next_number() == 3
+        assert add_item(p, "OMI", "task", "C") == "OMI-3"
+    assert [r["key"] for r in repo.list_items()] == ["OMI-1", "OMI-3"]

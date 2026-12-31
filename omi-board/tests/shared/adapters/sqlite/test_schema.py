@@ -316,7 +316,11 @@ class Schema(unittest.TestCase):
         # Catches: the stage CHECK of an upgraded board refusing `waiting`.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:3]):
-            run_cli(root, "add", "task", "T")
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title)"
+                         " VALUES (1, 1, 'OMI-1', 'task', 'T')")
+            conn.commit()
+            conn.close()
         self.assertEqual(run_cli(root, "move", "OMI-1", "--stage", "waiting")[0], 0)
         conn = open_board(root)
         self.assertEqual(conn.execute("SELECT stage FROM items").fetchone()[0], "waiting")
@@ -415,7 +419,11 @@ class Schema(unittest.TestCase):
         # (no items.level yet), so the board no longer opens.
         root = make_root(self.tmp)
         with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:4]):
-            run_cli(root, "add", "task", "T", "--risk", "high")
+            conn = open_board(root)
+            conn.execute("INSERT INTO items(project_id, number, key, kind, title, risk)"
+                         " VALUES (1, 1, 'OMI-1', 'task', 'T', 'high')")
+            conn.commit()
+            conn.close()
         conn = sqlite3.connect(root / ".omi/board/board.db", isolation_level=None)
         conn.execute("ALTER TABLE items DROP COLUMN level")
         conn.close()

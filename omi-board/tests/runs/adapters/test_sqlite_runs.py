@@ -5,6 +5,8 @@ import unittest
 from helpers import make_root
 from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.delete_items import delete_items
+from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.runs.adapters.sqlite_runs import SqliteRuns
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 
@@ -54,6 +56,18 @@ class SqliteRunsTest(unittest.TestCase):
             self.assertEqual(self.repo.run(run_id)["account"], "B")
             self.assertEqual(self.repo.running_counts()["B"], 1)
             self.assertIn("B", self.repo.last_run_by_account())
+
+    def test_totals_row_none_adds_the_sums_of_deleted_items(self):
+        ip = items_ports(self.conn)
+        with transaction(self.conn):
+            first, second = (ip.items.get_item(k)["id"] for k in ("OMI-1", "OMI-2"))
+            set_fields(ip, "OMI-1", "main", status="cancelled", reason="dropped")
+            self.repo.insert_run(first, slot="eng-1", input_tokens=10, cost_usd=0.5)
+            self.repo.insert_run(second, slot="eng-2", input_tokens=20, cost_usd=0.25)
+            before = tuple(self.repo.totals_row(None))
+        self.assertEqual(delete_items(ip, ["OMI-1"], False, "dropped", "main"), ["OMI-1"])
+        self.assertEqual(tuple(self.repo.totals_row(None)), before)
+        self.assertEqual(tuple(self.repo.totals_row(second)), (1, 20, 0, 0, 0, 0.25))
 
 
 if __name__ == "__main__":
