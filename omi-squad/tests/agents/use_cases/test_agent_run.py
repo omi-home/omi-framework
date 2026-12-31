@@ -418,6 +418,34 @@ class AgentRunFakes(unittest.TestCase):
         self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
         self.assertNotIn("slot_job finish", [" ".join(c[:2]) for c in commands])
 
+    def test_stream_timeout_event_list_resumes_then_moves_to_the_next_profile(self):
+        # Catches: OpenCode's SSE read timeout ending a run as a plain failure (OMI-783).
+        events = [
+            {"type": "step_start", "sessionID": "ses_1", "timestamp": 1767225600000, "part": {"type": "step-start"}},
+            {"type": "tool_use", "sessionID": "ses_1", "timestamp": 1767225601000, "part": {"tool": "bash"}},
+            {"type": "step_finish", "sessionID": "ses_1", "timestamp": 1767225602000, "part": {"reason": "tool-calls"}},
+        ]
+        events += [{"type": "step_start", "sessionID": "ses_1", "timestamp": 1767225900000 + i * 300000,
+                    "part": {"type": "step-start"}} for i in range(6)]
+        events.append({"type": "error", "sessionID": "ses_1", "timestamp": 1767227401000, "error": {
+            "name": "APIError", "data": {"message": "SSE read timed out", "isRetryable": True,
+                                         "metadata": {"code": "ProviderResponseStreamError"}}}})
+        stdout = "".join(json.dumps(e) + "\n" for e in events)
+        parsed = opencode.parse_result(stdout)
+        self.assertEqual((parsed["ok"], parsed["silent"], parsed["session_id"]), (False, True, "ses_1"))
+        self.assertEqual(parsed["error"], "opencode run did not finish: the model's stream went silent in an "
+                                          "unfinished step, last event at 00:30:00 UTC")
+        outcome, board, runs, _ = self._run_opencode(
+            [("p1", "m1", "A"), ("p2", "m1", "A"), ("p3", "m1", "B")], [stdout, stdout, self.WORKS])
+        self.assertIsNone(outcome)
+        self.assertEqual([(r["profile"], r["outcome"]) for r in board.run_rows],
+                         [("p1", "error"), ("p1", "error"), ("p3", "running")])
+        self.assertEqual(runs[1][4:6], ["--session", "ses_1"])
+        self.assertEqual(runs[2][4:6], ["--session", "ses_1"])
+        self.assertIn("Read /runs/OMI-2/silent-1.md and act on it.", runs[1][-1])
+        self.assertIn("Read /runs/OMI-2/silent-2.md and act on it.", runs[2][-1])
+        self.assertFalse([c for c in board.calls if c[0] == "call" and "rest" in c[1]])
+
     def _locked_ports(self, picks, results, outputs):
         board = FakeBoard(picks=picks)
         containers = FakeContainers(results=[subprocess.CompletedProcess([], 0, out, err)

@@ -152,6 +152,8 @@ DATABASE_LOCKED = re.compile(r"database is locked|Failed query:", re.I)
 
 PROVIDER_UNAVAILABLE = re.compile(r"no active credentials for provider|provider .*(unavailable|not available)", re.I)
 
+STREAM_TIMEOUT = re.compile(r"\bSSE read timed out\b", re.I)
+
 
 def start_locked(stdout: str, stderr: str) -> bool:
     """The start died before any event while creating or opening the shared home volume's SQLite database:
@@ -186,9 +188,11 @@ def _live_errors(events: list[dict]) -> list[dict]:
 
 
 def _silent(events: list[dict]) -> bool:
-    """The stream stopped inside a step with no error to say why: a step started after the last finished one."""
+    """The stream stopped inside a step with no error to say why, or only a read timeout: a step started after the
+    last finished one."""
     kinds = [e.get("type") for e in events if e.get("type") in ("step_start", "step_finish")]
-    return kinds[-1:] == ["step_start"] and not _live_errors(events)
+    return kinds[-1:] == ["step_start"] and all(STREAM_TIMEOUT.search(_error_message(e))
+                                               for e in _live_errors(events))
 
 
 def _silent_error(last: dict) -> str:
@@ -258,7 +262,7 @@ def parse_result(stdout: str, model: str | None = None) -> dict:
     ok = ended == "stop"
     cut_off = ended == "length"
     if silent:
-        error = _silent_error(events[-1])
+        error = _silent_error(next(e for e in reversed(events) if e.get("type") != "error"))
     elif cut_off:
         tokens = finishes[-1].get("tokens") or {}
         error = (f"output limit: {tokens.get('reasoning') or 0} reasoning + "

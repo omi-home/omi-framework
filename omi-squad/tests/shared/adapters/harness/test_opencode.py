@@ -300,6 +300,67 @@ class OpenCode(unittest.TestCase):
             with self.subTest(stdout=stdout[:10]):
                 self.assertIs(opencode.parse_result(stdout)["silent"], False)
 
+    @staticmethod
+    def _tool_use(**extra):
+        return json.dumps({"type": "tool_use", "sessionID": "ses_abc", "part": {"tool": "bash"}, **extra}) + "\n"
+
+    @staticmethod
+    def _step_finish(reason="tool-calls", **extra):
+        return json.dumps({"type": "step_finish", "sessionID": "ses_abc", "part": {"reason": reason}, **extra}) + "\n"
+
+    @staticmethod
+    def _timeout_error(**extra):
+        return json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "SSE read timed out", "isRetryable": True,
+                                         "metadata": {"code": "ProviderResponseStreamError"}}}, **extra}) + "\n"
+
+    def test_silent_step_start_without_a_live_error(self):
+        stdout = (self._step_start(timestamp=1767225600000) + self._tool_use() +
+                  self._step_finish(timestamp=1767225601000) + self._step_start(timestamp=1767225900000))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, True, self.SILENT + ", last event at 00:05:00 UTC"))
+
+    def test_six_stream_timeouts_in_an_unfinished_step_are_silent(self):
+        # Catches: OpenCode's retry loop ending in an SSE read timeout failing the run (OMI-783).
+        starts = [self._step_start(timestamp=1767225900000 + i * 300000) for i in range(6)]
+        stdout = (self._step_start(timestamp=1767225600000) + self._tool_use() +
+                  self._step_finish(timestamp=1767225601000) + "".join(starts) +
+                  self._timeout_error(timestamp=1767227401000))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["session_id"]), (False, True, "ses_abc"))
+        self.assertEqual(r["error"], self.SILENT + ", last event at 00:30:00 UTC")
+
+    def test_step_start_after_a_stream_timeout_uses_its_time(self):
+        stdout = (self._step_finish() + self._step_start(timestamp=1767225600000) +
+                  self._timeout_error(timestamp=1767225700000) + self._step_start(timestamp=1767225909500))
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, True, self.SILENT + ", last event at 00:05:09 UTC"))
+
+    def test_stream_timeout_then_503_is_not_silent(self):
+        stdout = self._step_finish() + self._step_start() + self._timeout_error() + self._http_error(503)
+        r = opencode.parse_result(stdout, "m1")
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (False, False, "HTTP 503 from m1: upstream failed"))
+        self.assertTrue(opencode.provider_unavailable(stdout, ""))
+
+    def test_stream_timeout_then_another_error_is_not_silent(self):
+        other = json.dumps({"type": "error", "sessionID": "ses_abc", "error": {
+            "name": "APIError", "data": {"message": "bad key"}}}) + "\n"
+        r = opencode.parse_result(self._step_finish() + self._step_start() + self._timeout_error() + other)
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, False, "opencode run did not finish: SSE read timed out"))
+
+    def test_stream_timeout_without_a_step_start_is_not_silent(self):
+        r = opencode.parse_result(self._timeout_error())
+        self.assertEqual((r["ok"], r["silent"], r["error"]),
+                         (False, False, "opencode run did not finish: SSE read timed out"))
+
+    def test_stream_timeout_recovered_before_a_stop_is_finished(self):
+        stdout = self._timeout_error() + self._step_start() + self._step_finish("stop")
+        r = opencode.parse_result(stdout)
+        self.assertEqual((r["ok"], r["silent"], r["error"]), (True, False, None))
+
     def test_start_locked_on_a_database_lock_at_startup(self):
         # Catches: opencode engineers sharing the home volume failing on the SQLite lock at startup
         # instead of the start being retried (OMI-531).
