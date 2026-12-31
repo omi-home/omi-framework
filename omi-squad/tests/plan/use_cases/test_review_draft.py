@@ -25,11 +25,11 @@ def shown(next_="review", **changes):
 class Board(PlanFakeBoard):
     """`shows` are the answers of review-show, in order; the last one repeats."""
 
-    def __init__(self, *shows, missing=(), tasks=(), chore=True):
+    def __init__(self, *shows, missing=(), tasks=(), chore=True, stage_error=None):
         super().__init__()
         self.shows, self.missing, self.tasks = list(shows) or [shown()], list(missing), list(tasks)
         self.items = [{"kind": "chore", "title": TITLE, "key": KEY}] if chore else []
-        self.stdin = {}
+        self.stdin, self.stage_error = {}, stage_error
 
     def tasks_of_plan(self, plan_rel):
         return self.tasks
@@ -46,6 +46,12 @@ class Board(PlanFakeBoard):
             return {"content": f"text of v{args[args.index('--version') + 1]}\n"}
         return {"list": self.items, "add": {"key": KEY}}.get(name)
 
+    def move_stage(self, key, stage):
+        self.calls.append(("move_stage", key, stage))
+        if self.stage_error and stage == "done":
+            raise self.stage_error
+        return {}
+
     def named(self, name):
         return [args for kind, args, *_ in self.calls if kind == "call" and name in args[:2]]
 
@@ -54,13 +60,32 @@ class Board(PlanFakeBoard):
 
 
 class Repos(PlanFakeRepos):
-    error = None
+    error, warnings = None, ()
+
+    def __init__(self, events=None):
+        super().__init__()
+        self.events = events if events is not None else []
+
+    def push_base(self, repo):
+        self.events.append(("push_base", repo))
+        super().push_base(repo)
 
     def plan_check(self, plan_rel, tasks):
         self.checked = tasks
         if self.error:
             raise SquadError(self.error)
-        return []
+        return list(self.warnings)
+
+
+class Images:
+    def __init__(self, events=None, error=None):
+        self.events, self.error = events if events is not None else [], error
+
+    def ensure_image(self):
+        self.events.append(("ensure_image",))
+        if self.error:
+            raise self.error
+        return "omi-agent-fake:0"
 
 
 class Runs(FakeFiles):
@@ -105,15 +130,17 @@ class ReviewDraft(unittest.TestCase):
     def setUp(self):
         self.build(Board())
 
-    def build(self, board, *, runs=None, workspace=None, held=(), containers=None, **agent):
-        self.board, self.repos, self.locks = board, Repos(), FakeMergeLock(held)
+    def build(self, board, *, runs=None, workspace=None, held=(), containers=None, image_error=None, **agent):
+        self.events = []
+        self.board, self.repos, self.locks = board, Repos(self.events), FakeMergeLock(held)
         self.runs = Runs(runs=runs, workspace=workspace)
         self.agents, self.containers = Agents(self.runs, **agent), containers or Containers()
+        self.images = Images(self.events, image_error)
         self.sq = types.SimpleNamespace(constraints=None)
 
     def review(self, answers=None):
         p = plan_fake_ports(board=self.board, repos=self.repos, containers=self.containers, agents=self.agents,
-                            runs=self.runs, locks=self.locks)
+                            runs=self.runs, locks=self.locks, images=self.images)
         return review_draft(p, self.sq, PLAN, REPO, answers)
 
     def stop(self, answers=None):
@@ -175,6 +202,11 @@ class ReviewDraft(unittest.TestCase):
     def test_a_task_heading_in_a_code_fence_is_no_task(self):
         self.assertEqual([(1, "todo", REPO)], self.checked(["todo"], "### Task 1: a\n```\n### Task 9: x\n```\n"))
 
+    def test_plan_check_warnings_come_after_the_size_warnings(self):
+        self.repos.warnings = ["Review the layout", "Task 2: check the rules"]
+        self.assertEqual(["Task 1: big", "Review the layout", "Task 2: check the rules"], self.review()[1])
+        self.assertEqual("clean", self.stop().kind)
+
     # Steps 2 and 3: the answers, and what the board says is next
 
     def test_next_none_is_reviewed_with_no_agent(self):
@@ -200,7 +232,41 @@ class ReviewDraft(unittest.TestCase):
         self.stop()
         self.assertEqual([], self.board.named("review-answer"))
 
+    def test_none_and_answer_free_the_lock_with_no_container_or_stage(self):
+        for show in (shown("none", state="answered"), shown("answer", findings=[FOUND])):
+            with self.subTest(next_=show["next"]):
+                self.build(Board(show))
+                self.stop()
+                self.assert_nothing_ran()
+                self.assertEqual([], self.images.events)
+                self.assertEqual(set(), self.locks.held)
+
+    def test_a_held_lock_refuses_even_with_answers(self):
+        self.build(Board(), held=[f"live-{KEY}"])
+        with self.assertRaises(SquadError) as ctx:
+            self.stop(answers="1: fixed\n")
+        self.assertEqual(f"{REPO}: a plan review of this repo is already running; wait for its stop line",
+                         str(ctx.exception))
+        self.assertEqual([], self.board.named("review-answer"))
+        self.assertEqual([], self.board.named("review-show"))
+        self.assertEqual([], self.events)
+        self.assertEqual({f"live-{KEY}"}, self.locks.held)
+        self.assert_nothing_ran()
+
     # The run
+
+    def test_the_image_is_made_before_push_base(self):
+        self.stop()
+        self.assertEqual([("ensure_image",), ("push_base", REPO)], self.events[:2])
+
+    def test_an_infra_error_from_the_image_build_stops_before_push_base(self):
+        self.build(Board(), image_error=InfraError("docker down"))
+        with self.assertRaisesRegex(InfraError, "docker down"):
+            self.stop()
+        self.assertEqual([("ensure_image",)], self.events)
+        self.assertEqual([KEY], self.containers.removed)
+        self.assertEqual((KEY, "done"), self.board.stages()[-1])
+        self.assertEqual(set(), self.locks.held)
 
     def test_round_1_runs_a_medium_reviewer_and_records_clean(self):
         self.assertEqual((Stop(PLAN, "clean", ""), ["Task 1: big"]), self.review())
@@ -336,14 +402,32 @@ class ReviewDraft(unittest.TestCase):
             self.stop()
         self.assert_cleaned()
 
-    def test_a_cleanup_that_fails_still_ends_the_stage_and_frees_the_lock(self):
-        self.build(Board(), containers=Containers(InfraError("docker down")))
-        with self.assertRaises(InfraError):
-            self.stop()
-        self.assert_cleaned()
+    def test_cleanup_errors_are_warnings_when_the_review_stopped(self):
+        for error in (SquadError("squad down"), InfraError("docker down")):
+            for container_error, stage_error in ((error, None), (None, error), (error, error)):
+                with self.subTest(container_error=container_error, stage_error=stage_error):
+                    self.build(Board(stage_error=stage_error), containers=Containers(container_error))
+                    stop, warnings = self.review()
+                    self.assertEqual(Stop(PLAN, "clean", ""), stop)
+                    expected = [f"cleanup after the review failed: {e}" for e in (container_error, stage_error) if e]
+                    self.assertEqual(["Task 1: big", *expected], warnings)
+                    self.assertEqual([KEY, KEY], self.containers.removed)
+                    self.assertEqual((KEY, "done"), self.board.stages()[-1])
+                    self.assertEqual(set(), self.locks.held)
+
+    def test_an_error_of_the_run_wins_over_cleanup_errors(self):
+        for container_error, stage_error in ((None, None), (InfraError("docker down"), None),
+                                             (None, SquadError("stage down")),
+                                             (InfraError("docker down"), SquadError("stage down"))):
+            with self.subTest(container_error=container_error, stage_error=stage_error):
+                self.build(Board(stage_error=stage_error), containers=Containers(container_error),
+                           error=InfraError("agent died"))
+                with self.assertRaisesRegex(InfraError, "agent died"):
+                    self.stop()
+                self.assert_cleaned()
 
     def test_ports_without_a_review_need_no_new_port(self):
         p = plan_fake_ports()
-        self.assertEqual((None, None, None), (p.agents, p.runs, p.locks))
+        self.assertEqual((None, None, None, None), (p.agents, p.runs, p.locks, p.images))
         needed = {f.name for f in dataclasses.fields(p) if f.default is dataclasses.MISSING}
         self.assertEqual({"board", "git", "repos", "state", "containers"}, needed)

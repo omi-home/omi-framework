@@ -2,6 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401
+from omi_squad.pipeline.domain.findings import new_findings
 from omi_squad.plan.domain.draft_request import finding_line, request, task_numbers, unreadable
 
 PLAN = "docs/plans/p.md"
@@ -59,9 +60,27 @@ class Request(unittest.TestCase):
         got = text(round=2, findings=FINDINGS)
         self.assertIn("1. plan.md:L12 [Task 2] bug: no such function\n   Answer: fixed\n"
                       "2. plan.md:L3 q: which port?\n   Answer: rejected: the user chose 80\n", got)
-        for part in ("a fix fixes its finding", "a reason holds", "only at the tasks the findings name",
-                     "This is the last round", CHECKS):
+        for part in ("a fix fixes its finding", "a reason holds", "Look only at the tasks the findings name.",
+                     "Restate each earlier finding in a `## Previous findings` section at the end of review.md, "
+                     "in the form `- fixed: <finding line>` or `- open: <finding line>`. Write each one that is still "
+                     "open again as a finding line above that section; when there is none, write `No findings.` "
+                     "there.", "This is the last round", CHECKS):
             self.assertIn(part, got)
+        self.assertNotIn("Write a finding that is still open again, as a new finding line.", got)
+
+    def test_round_2_with_changed_parts_names_them_without_read_only(self):
+        got = text(round=2, findings=FINDINGS,
+                   changed={"tasks": [3], "new_tasks": [], "parts": ["Global Constraints"]})
+        self.assertNotIn("Read only", got)
+        self.assertIn("Look only at the tasks the findings name and at these parts, which changed since the "
+                      "first review and which nobody has read: Task 3, Global Constraints.", got)
+
+    def test_round_2_with_unchanged_parts_has_no_changed_parts_sentence(self):
+        got = text(round=2, findings=FINDINGS,
+                   changed={"tasks": [], "new_tasks": [], "parts": []})
+        self.assertNotIn("Read only", got)
+        self.assertIn("Look only at the tasks the findings name.", got)
+        self.assertNotIn("which nobody has read", got)
 
     def test_a_finding_line_names_its_task_only_when_it_has_one(self):
         self.assertEqual(["1. plan.md:L12 [Task 2] bug: no such function", "2. plan.md:L3 q: which port?"],
@@ -101,6 +120,14 @@ class Unreadable(unittest.TestCase):
         section = "No findings.\n\n## Previous findings\n- fixed: plan.md:120: Bug: x\n"
         self.assertFalse(unreadable(section))
         self.assertTrue(unreadable(f"{section}\n## More\nplan.md:120: bug: y\n"))
+
+    def test_a_review_in_the_asked_round_2_form(self):
+        fixed = "plan.md:L12: bug: no such function"
+        opened = "plan.md:L3: q: which port?"
+        previous = f"{fixed}\n{opened}\n"
+        review = f"{fixed}\n\n## Previous findings\n- fixed: {fixed}\n- open: {opened}\n"
+        self.assertFalse(unreadable(review))
+        self.assertEqual([("bug", fixed)], new_findings(review, previous))
 
 
 class TaskNumbers(unittest.TestCase):

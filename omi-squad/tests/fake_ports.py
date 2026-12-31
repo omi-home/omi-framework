@@ -431,12 +431,13 @@ class PlanFakeDaemon:
 
 
 def plan_fake_ports(board=None, git=None, repos=None, state=None, containers=None, agents=None, runs=None,
-                    locks=None) -> PlanPorts:
-    """A plan Ports bundle of fakes; arguments replace the matching fake. `agents`, `runs` and `locks` are None
-    unless given, as for the callers that review no draft."""
+                    locks=None, images=None) -> PlanPorts:
+    """A plan Ports bundle of fakes; arguments replace the matching fake. `agents`, `runs`, `locks` and `images`
+    are None unless given, as for the callers that review no draft."""
     return PlanPorts(board=board or PlanFakeBoard(), git=git or RealGit(),
                      repos=repos or PlanFakeRepos(), state=state or FakeState(),
-                     containers=containers or PlanFakeDaemon(), agents=agents, runs=runs, locks=locks)
+                     containers=containers or PlanFakeDaemon(), agents=agents, runs=runs, locks=locks,
+                     images=images)
 
 
 class FakeMergeLock:

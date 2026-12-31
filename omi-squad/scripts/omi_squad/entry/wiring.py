@@ -88,7 +88,7 @@ def plan_ports(sq: Squad, board: BoardClient) -> PlanPorts:
     signs = LiveSigns(board)
     return PlanPorts(board=board, git=Git(), repos=HubRepos(sq), state=RunState(sq),
                      containers=DockerContainers(sq), agents=_Agents(sq, board, signs=signs),
-                     locks=MergeLock(sq, signs=signs), runs=_PlanRuns(sq))
+                     locks=MergeLock(sq, signs=signs), runs=_PlanRuns(sq), images=_Images(sq))
 
 
 def agents_ports(sq: Squad, board: BoardClient, signs=None) -> AgentsPorts:

@@ -86,7 +86,8 @@ def request(plan_rel: str, repo: str, key: str, *, round: int, has_spec: bool, d
     if has_constraints:
         lines.append(f"- The project's constraints, which bind the plan: {folder}/constraints.md.")
     lines.append("")
-    if parts := _changed_parts(changed):
+    parts = _changed_parts(changed)
+    if round == 1 and parts:
         lines += ["The plan was reviewed before and changed since. "
                   f"Read only these, and what they touch: {', '.join(parts)}. "
                   "A task named here that the plan no longer has was removed.", ""]
@@ -95,8 +96,13 @@ def request(plan_rel: str, repo: str, key: str, *, round: int, has_spec: bool, d
                   "(their lines are those of the plan as it was then):", ""]
         for finding in findings:
             lines += [finding_line(finding), f"   Answer: {finding['answer']}"]
-        lines += ["", "Check that a fix fixes its finding and that a reason holds. Look only at the tasks the findings "
-                  "name. Write a finding that is still open again, as a new finding line. "
+        look = ("Look only at the tasks the findings name and at these parts, which changed since the first review "
+                f"and which nobody has read: {', '.join(parts)}." if parts else
+                "Look only at the tasks the findings name.")
+        lines += ["", "Check that a fix fixes its finding and that a reason holds. " + look,
+                  "Restate each earlier finding in a `## Previous findings` section at the end of review.md, "
+                  "in the form `- fixed: <finding line>` or `- open: <finding line>`. Write each one that is still "
+                  "open again as a finding line above that section; when there is none, write `No findings.` there.",
                   "This is the last round.", ""]
     lines += ["Check:", "", CHECKS, "",
               f"Write {folder}/review.md, one finding per line, with the line number in plan.md:",

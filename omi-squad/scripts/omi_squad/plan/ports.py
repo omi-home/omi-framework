@@ -62,6 +62,10 @@ class Locks(Protocol):
     def unlock(self, handle) -> None: ...
 
 
+class Images(Protocol):
+    def ensure_image(self) -> str: ...
+
+
 @dataclass(frozen=True)
 class Ports:
     board: Board
@@ -73,3 +77,4 @@ class Ports:
     agents: Agents | None = None
     runs: Runs | None = None
     locks: Locks | None = None
+    images: Images | None = None

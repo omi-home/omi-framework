@@ -13,6 +13,7 @@ REPO = "sandbox/api"
 FINDING = "plan.md:L5: risk: a caller in b.go is in no Files"
 LIST_HEAD = ("1 to answer in a file, one line each: "
              "'<number>: fixed' or '<number>: rejected: <reason>'")
+WARNING = "warning: architecture rules off: layers, flat files and mirrored tests are not checked (skills.architecture)"
 TEXT = """# Draft plan
 
 **Goal:** change mod.
@@ -68,16 +69,17 @@ class ReviewDraftCli(unittest.TestCase):
         code, out, err = self.review()
         self.assertEqual(code, 10, (out, err))
         self.assertEqual(out.strip(),
-                         f"{PLAN} plan_check: Task 1: tests/test_mod.py uses pkg/mod.py: "
+                         f"{WARNING}\n{PLAN} plan_check: Task 1: tests/test_mod.py uses pkg/mod.py: "
                          "add it to Files or mark it Unaffected")
         self.assertEqual(self.runs(), [])
 
-    def test_a_finding_is_answered_then_clean_and_approved(self):
+    def test_the_image_is_ensured_and_a_finding_is_answered_then_clean_and_approved(self):
         self.fake.reviewer = self.fake.reviewer_writes(FINDING, "No findings.")
         code, out, err = self.review()
+        self.assertEqual([()], self.fake.ups)
         self.assertEqual(code, 10, (out, err))
         self.assertEqual(out.strip(), "\n".join([
-            f"{PLAN} findings: {LIST_HEAD}",
+            WARNING, f"{PLAN} findings: {LIST_HEAD}",
             "1. plan.md:L5 risk: a caller in b.go is in no Files"]))
         result = self.approve()
         self.assertEqual(result.returncode, 1)
@@ -85,7 +87,7 @@ class ReviewDraftCli(unittest.TestCase):
 
         code, out, err = self.review("--answers", str(self.answers))
         self.assertEqual(code, 0, (out, err))
-        self.assertEqual(out.strip(), f"{PLAN} clean")
+        self.assertEqual(out.strip(), f"{WARNING}\n{PLAN} clean")
         result = self.approve()
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -96,11 +98,11 @@ class ReviewDraftCli(unittest.TestCase):
         code, out, err = self.review("--answers", str(self.answers))
         self.assertEqual(code, 10, (out, err))
         self.assertEqual(out.strip(), "\n".join([
-            f"{PLAN} findings: {LIST_HEAD}",
+            WARNING, f"{PLAN} findings: {LIST_HEAD}",
             "1. plan.md:L5 risk: a caller in b.go is in no Files"]))
         code, out, err = self.review("--answers", str(self.answers))
         self.assertEqual(code, 0, (out, err))
-        self.assertEqual(out.strip(), f"{PLAN} reviewed: answered")
+        self.assertEqual(out.strip(), f"{WARNING}\n{PLAN} reviewed: answered")
         self.assertEqual(len(self.runs()), 2)
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 2)
         result = self.approve()
@@ -119,11 +121,13 @@ class ReviewDraftCli(unittest.TestCase):
         self.assertEqual(data["key"], PLAN)
         self.assertEqual(data["kind"], "clean")
         self.assertEqual(data["detail"], "")
-        self.assertEqual(len(data["warnings"]), 1)
+        self.assertEqual(len(data["warnings"]), 2)
         self.assertIn("5 source files (limit 4)", data["warnings"][0])
+        self.assertEqual(WARNING, f"warning: {data['warnings'][1]}")
         code, out, err = self.review()
         self.assertEqual(code, 0, (out, err))
-        self.assertEqual(out.strip(), f"warning: {data['warnings'][0]}\n{PLAN} reviewed: clean")
+        self.assertEqual(out.strip(),
+                         f"warning: {data['warnings'][0]}\n{WARNING}\n{PLAN} reviewed: clean")
 
     def test_design_folder_is_copied_over_an_older_copy(self):
         design = self.fake.root / "docs" / "design" / "mod"
@@ -174,7 +178,7 @@ class ReviewDraftCli(unittest.TestCase):
         self.answers.write_text("\ufeff1: fixed\n", encoding="utf-8")
         code, out, err = self.review("--answers", str(self.answers))
         self.assertEqual(code, 0, (out, err))
-        self.assertEqual(out.strip(), f"{PLAN} clean")
+        self.assertEqual(out.strip(), f"{WARNING}\n{PLAN} clean")
 
     def test_missing_answers_file_and_plan_file(self):
         answer = self.fake.tmp / "gone.md"

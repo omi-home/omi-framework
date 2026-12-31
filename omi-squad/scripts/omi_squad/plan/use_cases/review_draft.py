@@ -3,7 +3,7 @@ from ..domain.draft_request import finding_line, request, task_numbers, unreadab
 from ..ports import Board, Ports
 from ...pipeline.domain.findings import new_findings
 from ...pipeline.domain.stops import Stop
-from ...shared.domain.errors import SquadError
+from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.squad import Squad
 
 LABEL = "plan-review"
@@ -31,10 +31,11 @@ def _script_checks(p: Ports, plan_rel: str, repo: str) -> tuple[list[str], list[
         tasks = tasks + [{"repo": repo, "status": "todo", "plan_task_number": n}
                          for n in task_numbers(p.runs.read_workspace(plan_rel) or "") if n not in imported]
     try:
-        p.repos.plan_check(plan_rel, tasks or [{"repo": repo, "status": "todo"}])
+        check_warnings = p.repos.plan_check(plan_rel, tasks or [{"repo": repo, "status": "todo"}])
     except SquadError as exc:
         lines.append(str(exc))
-    return lines, checked["warnings"]
+        check_warnings = []
+    return lines, checked["warnings"] + check_warnings
 
 
 def _findings_stop(plan_rel: str, findings: list[dict]) -> Stop:
@@ -49,34 +50,39 @@ def review_draft(p: Ports, sq: Squad, plan_rel: str, repo: str, answers: str | N
     lines, warnings = _script_checks(p, plan_rel, repo)
     if lines:
         return Stop(plan_rel, "plan_check", "\n".join(lines)), warnings
-    if answers is not None:
-        p.board.call("doc", "review-answer", plan_rel, "--from", "-", stdin=answers)
-    shown = p.board.call("doc", "review-show", plan_rel)
-    if shown["next"] == "none":
-        return Stop(plan_rel, "reviewed", shown["state"]), warnings
-    if shown["next"] == "answer":
-        return _findings_stop(plan_rel, shown["findings"]), warnings
     key = _chore_key(p.board, repo)
     handle = p.locks.lock_live(f"live-{key}")
     if handle is None:
         raise SquadError(f"{repo}: a plan review of this repo is already running; wait for its stop line")
+    cleanup_warnings: list[str] = []
     try:
-        return _run(p, sq, plan_rel, repo, key, shown), warnings
-    finally:
-        # each step runs although the one before it failed
-        try:
-            p.containers.remove_group(key)
-        finally:
+        if answers is not None:
+            p.board.call("doc", "review-answer", plan_rel, "--from", "-", stdin=answers)
+        shown = p.board.call("doc", "review-show", plan_rel)
+        if shown["next"] == "none":
+            stop = Stop(plan_rel, "reviewed", shown["state"])
+        elif shown["next"] == "answer":
+            stop = _findings_stop(plan_rel, shown["findings"])
+        else:
             try:
-                p.board.move_stage(key, "done")
+                stop = _run(p, sq, plan_rel, repo, key, shown)
             finally:
-                p.locks.unlock(handle)
+                # each step runs although the one before it failed
+                for step in (lambda: p.containers.remove_group(key), lambda: p.board.move_stage(key, "done")):
+                    try:
+                        step()
+                    except (SquadError, InfraError) as exc:
+                        cleanup_warnings.append(f"cleanup after the review failed: {exc}")
+    finally:
+        p.locks.unlock(handle)
+    return stop, warnings + cleanup_warnings
 
 
 def _run(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict) -> Stop:
     """The reviewer's run, under the chore's live lock, on the version of the plan that `shown` names."""
     round_ = 2 if shown["next"] == "round2" else 1
     version = str(shown["version"])
+    p.images.ensure_image()
     p.repos.push_base(repo)
     p.containers.remove_group(key)   # what a killed run left
     p.runs.remove(key, "review.md")
