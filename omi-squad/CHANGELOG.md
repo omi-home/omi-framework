@@ -1,3 +1,31 @@
+## 0.26.0 (2026-12-31)
+
+### Features
+
+- change the engineer profile after two failed rounds
+- add the command review-draft
+- review a plan before its approval
+- doc approve asks for a review of the plan
+- a framework report gets its own key and makes no item
+
+### Fixes
+
+- name removed tasks in the round 2 request
+- review-draft builds its image and keeps a recorded review
+- charge the profile of the last ok engineer run
+- keep the previous profile charge on a named infra round
+- address the review of review-draft
+- block a plan review that cannot be read whole
+
+### Other
+
+- fix the round 2 review example
+- a plan is reviewed before its approval
+- choose the profile after failed rounds
+- cover design copies in review-draft
+- drop the duplicate recover test (F-307)
+- use the real collect in rescue tests (F-306)
+
 ## 0.25.0 (2026-12-31)
 
 ### Features
