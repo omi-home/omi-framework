@@ -166,6 +166,8 @@ class FixRoundProfile(PipelineBase):
         self.board.call("edit", "OMI-2", "--level", "medium")
         self.board.call("squad-config", "profile", "add", "eng-b", "--role", "engineer",
                         "--model", "sonnet", "--effort", "medium", "--level", "medium")
+        self.board.call("agent-run", "add", "OMI-2", "--slot", "engineer", "--profile", "engineer",
+                        "--outcome", "ok")
         self.fake.runs("OMI-2").mkdir(parents=True, exist_ok=True)
         (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
         saved = RunState(self.sq).load("OMI-2")
@@ -209,6 +211,19 @@ class FixRoundProfile(PipelineBase):
         fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
         self.assertEqual(agents.prefer, [None, None])
         self.assertEqual(RunState(self.sq).load("OMI-2")["profile_fails"], {"engineer": 1})
+
+    def test_named_profile_infra_does_not_refund_the_automatic_charge(self):
+        # Catches: `fix --profile B` ending as infra undoing the automatic round's charge to A.
+        self._due()
+        agents = FakeAgents(outcome=Outcome("ok", ""), last={"profile": "engineer"})
+        p = dataclasses.replace(self.ports(), agents=agents)
+        fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md")
+        self.assertEqual(RunState(self.sq).load("OMI-2")["profile_fails"], {"engineer": 1})
+        agents.outcome = Outcome("infra", "provider down")
+        fix_round(p, self.sq, "OMI-2", "/runs/OMI-2/fix-1.md", profile="eng-b")
+        saved = RunState(self.sq).load("OMI-2")
+        self.assertEqual(saved["profile_fails"], {"engineer": 1})
+        self.assertEqual(saved["named_profile"], "eng-b")
 
     def test_nudge_or_cut_off_resume_after_the_change_to_b_runs_on_b(self):
         # Catches: an uncounted resume after the move to B passing A's profile or prefer, so it runs on A.

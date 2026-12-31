@@ -6,14 +6,23 @@ from omi_squad.pipeline.use_cases.next_profile import forget_failure, next_profi
 from omi_squad.shared.domain.errors import SquadError
 
 
-class Board:
-    """A board double: shows one item's level and scripts pick_for's answers."""
+def row(profile, outcome="ok", slot="engineer"):
+    return {"slot": slot, "profile": profile, "outcome": outcome}
 
-    def __init__(self, level="medium", answers=()):
-        self.level, self.answers, self.calls = level, list(answers), []
+
+class Board:
+    """A board double: shows one item's level, scripts pick_for and the agent-run rows."""
+
+    def __init__(self, level="medium", answers=(), runs=None):
+        self.level, self.answers, self.calls, self.listed = level, list(answers), [], []
+        self.runs = [row("A")] if runs is None else list(runs)
 
     def show(self, key):
         return {"key": key, "effective_level": self.level}
+
+    def call(self, *args):
+        self.listed.append(args)
+        return {"runs": list(self.runs)}
 
     def pick_for(self, role, level, exclude=()):
         self.calls.append((role, level, tuple(exclude)))
@@ -24,7 +33,7 @@ class Board:
 
 
 class Agents:
-    """The agents port with the meta of the role's last run."""
+    """The agents port with the meta of the role's last run file."""
 
     def __init__(self, last=None):
         self.last, self.calls = last, []
@@ -39,14 +48,22 @@ def ports(board, state, agents):
 
 
 class NextProfile(unittest.TestCase):
-    def test_no_earlier_engineer_run_counts_nothing(self):
-        board, state, agents = Board(), FakeState(), Agents(last=None)
+    def test_no_earlier_ok_engineer_run_counts_nothing(self):
+        board, state, agents = Board(runs=()), FakeState(), Agents(last=None)
         self.assertIsNone(next_profile(ports(board, state, agents), "OMI-2"))
         self.assertEqual(agents.calls, [("OMI-2", "engineer")])
         self.assertEqual(board.calls, [])
+        self.assertEqual(board.listed, [("agent-run", "list", "OMI-2")])
         saved = state.load("OMI-2")
         self.assertNotIn("profile_fails", saved)
         self.assertNotIn("round_failed_profile", saved)
+
+    def test_only_ok_engineer_rows_are_judged(self):
+        board = Board(runs=[row("B", "error"), row("C", "ok", slot="reviewer")])
+        state, agents = FakeState(), Agents(last={"profile": "B"})
+        self.assertIsNone(next_profile(ports(board, state, agents), "OMI-2"))
+        self.assertEqual(board.calls, [])
+        self.assertNotIn("profile_fails", state.load("OMI-2"))
 
     def test_named_profile_stays_but_the_failure_is_counted(self):
         board = Board(answers=["C"])
@@ -109,6 +126,30 @@ class NextProfile(unittest.TestCase):
             next_profile(ports(board, state, agents), "OMI-2")
         self.assertEqual(state.load("OMI-2")["profile_fails"], {"A": 2})
 
+    def test_infra_row_is_not_charged_and_the_judged_profile_is(self):
+        # Catches: charging the profile of an infra/error run, or losing A's earlier charge after a refund.
+        board = Board(level="medium", answers=["B"], runs=[row("A"), row("B", "error")])
+        state = FakeState({"OMI-2": {"profile_fails": {"A": 1}}})
+        agents = Agents(last={"profile": "B"})
+        self.assertEqual(next_profile(ports(board, state, agents), "OMI-2"), "B")
+        saved = state.load("OMI-2")
+        self.assertEqual((saved["profile_fails"], saved["round_failed_profile"]), ({"A": 2}, "A"))
+        self.assertEqual(board.calls, [("engineer", "medium", ("A",))])
+
+        board.runs.append(row("B"))
+        self.assertIsNone(next_profile(ports(board, state, agents), "OMI-2"))
+        saved = state.load("OMI-2")
+        self.assertEqual((saved["profile_fails"], saved["round_failed_profile"]), ({"A": 2, "B": 1}, "B"))
+
+    def test_named_profile_stays_in_use_after_an_infra_stop(self):
+        # Catches: comparing named_profile with the judged row's profile instead of the last run file.
+        board = Board(level="medium", answers=["C"], runs=[row("A"), row("B", "error")])
+        state = FakeState({"OMI-2": {"named_profile": "B", "profile_fails": {"A": 1}}})
+        agents = Agents(last={"profile": "B"})
+        self.assertIsNone(next_profile(ports(board, state, agents), "OMI-2"))
+        self.assertEqual(board.calls, [])
+        self.assertEqual(state.load("OMI-2")["profile_fails"], {"A": 2})
+
     def test_forget_failure_takes_one_back(self):
         state = {"profile_fails": {"A": 2, "B": 1}, "round_failed_profile": "A", "attempts": 4}
         forget_failure(state)
@@ -123,3 +164,7 @@ class NextProfile(unittest.TestCase):
         state = {"profile_fails": {"A": 2}, "attempts": 3}
         forget_failure(state)
         self.assertEqual(state, {"profile_fails": {"A": 2}, "attempts": 3})
+
+
+if __name__ == "__main__":
+    unittest.main()

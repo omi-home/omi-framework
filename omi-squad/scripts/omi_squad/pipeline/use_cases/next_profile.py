@@ -20,16 +20,18 @@ def forget_failure(state: dict) -> None:
 
 def next_profile(p: Ports, key: str) -> str | None:
     """The profile the coming counted round must run on; None leaves the pick as today."""
-    last = p.agents.last_run(key, "engineer")
-    if not last or not last.get("profile"):
+    last = p.agents.last_run(key, "engineer") or {}
+    rows = p.board.call("agent-run", "list", key)["runs"]
+    name = next((row["profile"] for row in reversed(rows)
+                 if row.get("slot") == "engineer" and row.get("outcome") == "ok" and row.get("profile")), None)
+    if not name:
         return None
-    name = last["profile"]
     state = p.state.load(key)
     fails = state.setdefault("profile_fails", {})
     fails[name] = fails.get(name, 0) + 1
     state["round_failed_profile"] = name
     p.state.save(key, state)
-    if state.get("named_profile") == name or fails[name] < FAILED_ROUNDS:
+    if state.get("named_profile") == last.get("profile") or fails[name] < FAILED_ROUNDS:
         return None
     exclude = tuple(sorted(n for n, count in fails.items() if count >= FAILED_ROUNDS))
     levels = LEVELS[LEVELS.index(p.board.show(key)["effective_level"]):]
