@@ -21,7 +21,7 @@ def _chore_key(board: Board, repo: str) -> str:
 
 
 def _script_checks(p: Ports, plan_rel: str, repo: str) -> tuple[list[str], list[str]]:
-    """The lines to fix of files-check and of the plan check, without those of closed tasks; the size warnings."""
+    """The lines to fix of files-check and of the plan check, without those of closed tasks; the warnings."""
     checked = p.board.call("files-check", plan_rel, "--repo", repo)
     tasks = p.board.tasks_of_plan(plan_rel)
     closed = {t["plan_task_number"] for t in tasks if t["status"] in ("done", "cancelled")}
@@ -45,7 +45,7 @@ def _findings_stop(plan_rel: str, findings: list[dict]) -> Stop:
 
 
 def review_draft(p: Ports, sq: Squad, plan_rel: str, repo: str, answers: str | None = None) -> tuple[Stop, list[str]]:
-    """Returns the stop, whose key is the plan's path, and the size warnings. `answers` is the text of the answers
+    """Returns the stop, whose key is the plan's path, and the warnings. `answers` is the text of the answers
     file."""
     lines, warnings = _script_checks(p, plan_rel, repo)
     if lines:
