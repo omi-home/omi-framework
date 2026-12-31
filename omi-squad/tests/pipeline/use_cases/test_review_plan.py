@@ -3,10 +3,11 @@ import dataclasses
 import unittest
 from unittest import mock
 
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 
-from fake_ports import FakeFiles, FakeState, FakeWarnings, pipeline_fake_ports
-from fake_squad import PipelineBase, result_json
+from fake_ports import FakeFiles, FakeRepos, FakeState, FakeWarnings, pipeline_fake_ports
+from fake_squad import PipelineBase, ReviewAgents, result_json
 from helpers import git, run_cli
 from omi_squad.entry import wiring
 from omi_squad.pipeline.use_cases.review_plan import review_plan
@@ -238,6 +239,70 @@ class PlanCopyInMemory(unittest.TestCase):
             review_plan(p, SimpleNamespace(base_branch="develop", constraints=None), "docs/plans/p.md")
         self.assertIn("no such plan file", str(raised.exception))
         self.assertIsNone(runs.read("OMI-1", "plan.md"))
+
+
+RELATED_VERIFY = [{"run": "pytest -q", "related": {"run": "pytest -q {tests}", "match": "tests/**/test_*.py"}}]
+
+
+def related_sq():
+    return SimpleNamespace(root=PurePosixPath("/w"), base_branch="develop", constraints=None,
+                           apps=[{"path": "sandbox/api", "verify": RELATED_VERIFY}])
+
+
+class FakeGit:
+    def __init__(self, sha="sha1"):
+        self.sha, self.calls = sha, []
+
+    def run(self, repo, *args, check=True):
+        self.calls.append((str(repo), args, check))
+        return self.sha
+
+
+class ReuseStoredSuite(unittest.TestCase):
+    def _ports(self, state, suite, agents, runs):
+        board = PlanBoard()
+        p = pipeline_fake_ports(board=board, state=FakeState({"OMI-1": {"base_sha": "b0"}, **state}),
+                                runs=runs, containers=SimpleNamespace(remove_group=lambda owner: None),
+                                release_suite=SimpleNamespace(full_suite=suite), agents=agents,
+                                warnings=FakeWarnings())
+        return dataclasses.replace(p, repos=FakeRepos("sandbox/api"), git=FakeGit("sha1")), board
+
+    def _runs(self):
+        return FakeFiles(workspace={"docs/plans/p.md": "# Plan\n"})
+
+    def test_stored_green_suite_for_develop_is_reused(self):
+        # Catches: review-plan running the full suite again on the commit the last idle run just passed.
+        suite, runs = mock.Mock(return_value=(True, "pytest -q: ok")), self._runs()
+        agents = ReviewAgents(runs, review="No findings.")
+        state = {"suite-sandbox--api": {"sha": "sha1", "ok": True, "green": "sha1"}}
+        p, board = self._ports(state, suite, agents, runs)
+        self.assertIsNone(review_plan(p, related_sq(), "docs/plans/p.md"))
+        suite.assert_not_called()
+        self.assertEqual(board.calls, [("plan-review", "OMI-1", "running"), ("plan-review", "OMI-1", "clean")])
+        self.assertEqual(len(agents.runs_called), 1)
+
+    def test_stored_red_suite_for_develop_is_reused(self):
+        # Catches: review-plan running the suite again when the last idle run stored a red result for develop.
+        suite, runs = mock.Mock(return_value=(True, "pytest -q: ok")), self._runs()
+        agents = ReviewAgents(runs, review="No findings.")
+        state = {"suite-sandbox--api": {"sha": "sha1", "ok": False, "text": "pytest -q: FAIL exit 1", "green": None}}
+        p, board = self._ports(state, suite, agents, runs)
+        stop = review_plan(p, related_sq(), "docs/plans/p.md")
+        self.assertEqual((stop.key, stop.kind, stop.detail),
+                         ("OMI-1", "suite_fail", "OMI-1: full suite fails on develop:\npytest -q: FAIL exit 1"))
+        suite.assert_not_called()
+        self.assertEqual(board.calls, [("plan-review", "OMI-1", "none")])
+        self.assertEqual(agents.runs_called, [])
+
+    def test_stored_result_of_another_commit_runs_the_suite(self):
+        # Catches: reusing a stored result when develop has moved past its sha.
+        suite, runs = mock.Mock(return_value=(True, "pytest -q: ok")), self._runs()
+        agents = ReviewAgents(runs, review="No findings.")
+        state = {"suite-sandbox--api": {"sha": "sha0", "ok": True, "green": "sha0"}}
+        p, board = self._ports(state, suite, agents, runs)
+        self.assertIsNone(review_plan(p, related_sq(), "docs/plans/p.md"))
+        suite.assert_called_once()
+        self.assertEqual(len(agents.runs_called), 1)
 
 
 if __name__ == "__main__":

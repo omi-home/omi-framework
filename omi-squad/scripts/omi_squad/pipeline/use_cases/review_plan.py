@@ -1,9 +1,11 @@
 """Spec 6.7 step 7: the whole plan's review, after its full suite passes on develop."""
 from .review import run_reviewer, write
+from .suite_after_merge import has_related, suite_key
 from ..domain.findings import new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
+from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
 
@@ -20,6 +22,15 @@ def _record(p: Ports, key: str, state: str, findings: int | None = None) -> None
 def _count_findings(p: Ports, key: str) -> int:
     text = p.runs.read(key, "review.md") or ""
     return sum(1 for severity, _ in new_findings(text) if severity != "nit")
+
+
+def _suite(p: Ports, sq: Squad, repo: str, key: str) -> tuple[bool, str]:
+    if p.repos is not None and has_related(p, sq, repo):
+        sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
+        state = p.state.load(suite_key(repo))
+        if state.get("sha") == sha:
+            return bool(state.get("ok")), state.get("text") or "the last full suite failed"
+    return p.release_suite.full_suite(sq, repo, owner=key)
 
 
 def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
@@ -66,7 +77,7 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
             ]
             request = write(p, key, "review-request.md", "\n".join(request_lines) + "\n")
             # the gates ran only the commands their tasks touched
-            ok, suite = p.release_suite.full_suite(sq, repo, owner=key)
+            ok, suite = _suite(p, sq, repo, key)
             if not ok:
                 _record(p, key, "none")
                 return Stop(key, "suite_fail", f"{key}: full suite fails on develop:\n{suite}")
