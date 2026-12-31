@@ -1,5 +1,5 @@
 from omi_board.field_feedback.domain.report_status import report_status
-from omi_board.shared.adapters.sqlite.connection import transaction, update_row
+from omi_board.shared.adapters.sqlite.connection import update_row
 from omi_board.shared.domain.errors import BoardError
 
 _SELECT = ("SELECT r.*, sa.key AS same_as_key, fi.key AS former_item_key FROM feedback_reports r"
@@ -10,9 +10,6 @@ _SELECT = ("SELECT r.*, sa.key AS same_as_key, fi.key AS former_item_key FROM fe
 class SqliteReports:
     def __init__(self, conn):
         self.conn = conn
-
-    def transaction(self):
-        return transaction(self.conn)
 
     def require(self, key):
         row = self.conn.execute(_SELECT + " WHERE r.key=?", (key,)).fetchone()
@@ -43,12 +40,12 @@ class SqliteReports:
             statuses.setdefault(r["report_id"], []).append(r["status"])
         return fixes, statuses
 
-    def report_dict(self, r, fixes=None, statuses=None):
+    def report_dict(self, r, fixes, statuses):
         return {"key": r["key"], "kind": r["kind"],
-                "status": report_status(r["status"], (statuses or {}).get(r["id"], [])),
+                "status": report_status(r["status"], statuses.get(r["id"], [])),
                 "plugin": r["plugin"], "title": r["title"], "body": r["body"], "blocked": bool(r["blocked"]),
                 "reason": r["reason"], "same_as": r["same_as_key"], "former_item": r["former_item_key"],
-                "fixes": (fixes or {}).get(r["id"], []), "created_at": r["created_at"]}
+                "fixes": fixes.get(r["id"], []), "created_at": r["created_at"]}
 
     def get(self, key):
         r = self.require(key)
