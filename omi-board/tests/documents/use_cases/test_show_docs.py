@@ -3,6 +3,8 @@ import tempfile
 import unittest
 
 from helpers import make_root
+from omi_board.documents.use_cases.approve import approve
+from omi_board.documents.use_cases.plan_review import record
 from omi_board.documents.use_cases.show_docs import get_doc, list_docs, version_content
 from omi_board.documents.use_cases.sync import sync
 from omi_board.entry.wiring import documents_ports
@@ -10,6 +12,7 @@ from omi_board.shared.adapters.sqlite.connection import open_board
 from omi_board.shared.domain.errors import BoardError
 
 SPEC = "docs/specs/shop.md"
+PLAN = "docs/plans/p.md"
 
 
 class ShowDocs(unittest.TestCase):
@@ -61,6 +64,28 @@ class ShowDocs(unittest.TestCase):
             get_doc(self.p, "../x")
         with self.assertRaisesRegex(BoardError, "a document path has no empty, '.' or '..' part"):
             get_doc(self.p, "docs/../x.md")
+
+    def test_list_docs_review_of_a_plan_never_reviewed_and_of_a_spec(self):
+        self.write(SPEC, "# Shop\n")
+        self.write(PLAN, "# P\n\n### Task 1: A\n\n**Interfaces:**\n- `a()`\n")
+        sync(self.p)
+        self.assertEqual({d["path"]: d["review"] for d in list_docs(self.p)}, {SPEC: "-", PLAN: "-"})
+
+    def test_list_docs_review_clean_and_open_findings(self):
+        self.write(PLAN, "# P\n\n### Task 1: A\n\n**Interfaces:**\n- `a()`\n")
+        sync(self.p)
+        record(self.p, PLAN, version=1, round=1, findings=[])
+        self.assertEqual([d["review"] for d in list_docs(self.p, kind="plan")], ["clean"])
+        record(self.p, PLAN, version=1, round=1, findings=[
+            {"severity": "bug", "line_start": 5, "text": "one"},
+            {"severity": "risk", "line_start": 5, "text": "two"},
+        ])
+        self.assertEqual([d["review"] for d in list_docs(self.p, kind="plan")], ["open 2"])
+
+    def test_list_docs_review_skipped_shows_reason(self):
+        self.write(PLAN, "# P\n")
+        approve(self.p, PLAN, no_review="no quota")
+        self.assertEqual([d["review"] for d in list_docs(self.p, kind="plan")], ["skipped (no quota)"])
 
 
 if __name__ == "__main__":

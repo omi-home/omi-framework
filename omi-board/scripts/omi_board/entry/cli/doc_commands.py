@@ -17,8 +17,8 @@ def _cmd_doc_list(args, conn, root):
     if not rows:
         return rows, "(no documents)"
     cells = [[r["kind"], r["status"], "missing" if r["missing"] else "yes" if r["changed_since_approval"] else "-",
-              str(r["latest"]), r["path"], r["title"]] for r in rows]
-    head = ["KIND", "STATUS", "CHANGED", "VERSIONS", "PATH", "TITLE"]
+              r["review"], str(r["latest"]), r["path"], r["title"]] for r in rows]
+    head = ["KIND", "STATUS", "CHANGED", "REVIEW", "VERSIONS", "PATH", "TITLE"]
     widths = [max(len(h), *(len(c[i]) for c in cells)) for i, h in enumerate(head)]
     return rows, "\n".join("  ".join(v.ljust(w) for v, w in zip(line, widths)).rstrip() for line in [head, *cells])
 
@@ -38,7 +38,7 @@ def _cmd_doc_diff(args, conn, root):
 
 def _cmd_doc_approve(args, conn, root):
     data = approve_doc(wiring.documents_ports(conn, root), args.path, by=args.by, actor=args.actor,
-                       repo=args.repo)
+                       repo=args.repo, no_review=args.no_review)
     warnings = data.pop("warnings", [])
     text = f"{data['path']}: approved v{data['approved_number']} by {args.by}"
     return data, text + "".join(f"\nwarning: {w}" for w in warnings)
@@ -69,6 +69,7 @@ def register(sub, common):
     p = doc_command("approve", _cmd_doc_approve, "sync a path, then approve its latest version")
     p.add_argument("path"); p.add_argument("--by", default="user")
     p.add_argument("--repo", help="repo path for a plan's Files check, e.g. sandbox/api")
+    p.add_argument("--no-review", help="approve a plan without a review, recording the reason")
     p = doc_command("supersede", _cmd_doc_supersede, "mark OLD superseded by another document")
     p.add_argument("old"); p.add_argument("--by", required=True)
     doc_review_commands.register(dsub, common)

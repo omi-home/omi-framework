@@ -11,6 +11,7 @@ from omi_board.shared.adapters.sqlite.connection import open_board
 from omi_board.shared.domain.errors import BoardError
 
 SPEC = "docs/specs/shop.md"
+PLAN = "docs/plans/p.md"
 
 
 class _FakePlans:
@@ -105,6 +106,39 @@ class Approve(unittest.TestCase):
         self.assertIn("nope.py is not a file", str(caught.exception))
         with self.assertRaises(BoardError):
             get_doc(self.p, "docs/plans/p.md")
+
+    def test_no_review_refuses_a_spec(self):
+        self.write(SPEC, "# Shop\n")
+        with self.assertRaisesRegex(BoardError, "^--no-review is only for plans$"):
+            approve(self.p, SPEC, no_review="no quota")
+        with self.assertRaises(BoardError):
+            get_doc(self.p, SPEC)
+
+    def test_no_review_refuses_a_design(self):
+        self.write("docs/design/feat/a.html", "<p>x</p>\n")
+        with self.assertRaisesRegex(BoardError, "^--no-review is only for plans$"):
+            approve(self.p, "docs/design/feat", no_review="no quota")
+        with self.assertRaises(BoardError):
+            get_doc(self.p, "docs/design/feat")
+
+    def test_no_review_needs_a_reason(self):
+        self.write("docs/plans/p.md", "# P\n")
+        for reason in ("", "   "):
+            with self.assertRaisesRegex(BoardError, "^--no-review needs a reason$"):
+                approve(self.p, "docs/plans/p.md", no_review=reason)
+        with self.assertRaises(BoardError):
+            get_doc(self.p, "docs/plans/p.md")
+
+    def test_no_review_records_a_skipped_review_of_the_approved_version(self):
+        self.write("docs/plans/p.md", "# P\n\nold line\n")
+        self.p.syncer.sync(["docs/plans/p.md"])
+        self.write("docs/plans/p.md", "# P\n\nnew line\n")
+        data = approve(self.p, "docs/plans/p.md", no_review="no quota")
+        doc_id = self.p.documents.require(PLAN)["id"]
+        review = self.p.reviews.latest(doc_id)
+        self.assertEqual((review["round"], review["kind"], review["reason"], review["version"], review["findings"]),
+                         (1, "skipped", "no quota", data["approved_number"], []))
+        self.assertEqual(data["approved_number"], 2)
 
 
 if __name__ == "__main__":

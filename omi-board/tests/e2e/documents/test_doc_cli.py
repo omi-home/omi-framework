@@ -42,8 +42,8 @@ class DocCli(unittest.TestCase):
         self.write(SPEC, "# Shop\n\nnew line\n")
         self.assertEqual(run_cli(self.root, "doc", "sync")[0], 0)
         code, out, _ = run_cli(self.root, "doc", "list")
-        self.assertRegex(out.splitlines()[0], r"^KIND\s+STATUS\s+CHANGED\s+VERSIONS\s+PATH\s+TITLE")
-        self.assertRegex(out.splitlines()[1], r"spec\s+approved\s+yes\s+2\s+" + SPEC)
+        self.assertRegex(out.splitlines()[0], r"^KIND\s+STATUS\s+CHANGED\s+REVIEW\s+VERSIONS\s+PATH\s+TITLE")
+        self.assertRegex(out.splitlines()[1], r"spec\s+approved\s+yes\s+-\s+2\s+" + SPEC)
         diff = run_cli(self.root, "doc", "diff", SPEC)[1]
         self.assertIn("+new line", diff)
         self.assertIn("-old line", diff)
@@ -219,6 +219,16 @@ class DocCli(unittest.TestCase):
         code, _, err = run_cli(self.root, "doc", "approve", "docs/plans/none.md", "--repo", "r")
         self.assertEqual(code, 1)
         self.assertIn("no document", err)
+
+    def test_doc_list_review_column_shows_skipped_reason(self):
+        make_plan_repo(self.root, PLAN, self.plan_missing())
+        self.conn.commit()
+        code, _, err = run_cli(self.root, "doc", "approve", PLAN, "--no-review", "no quota")
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(self.root, "doc", "list", "--kind", "plan")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out.splitlines()[0], r"^KIND\s+STATUS\s+CHANGED\s+REVIEW\s+VERSIONS\s+PATH\s+TITLE")
+        self.assertRegex(out.splitlines()[1], r"plan\s+approved\s+-\s+skipped \(no quota\)\s+1\s+" + PLAN)
 
 
 if __name__ == "__main__":
