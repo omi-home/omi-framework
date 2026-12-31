@@ -4,6 +4,7 @@ from ...documents.use_cases.show_docs import get_doc, list_docs, version_content
 from ...documents.use_cases.supersede import supersede as supersede_doc
 from ...documents.use_cases.sync import sync as sync_doc
 from .. import wiring
+from . import doc_review_commands
 
 
 def _cmd_doc_sync(args, conn, root):
@@ -70,3 +71,4 @@ def register(sub, common):
     p.add_argument("--repo", help="repo path for a plan's Files check, e.g. sandbox/api")
     p = doc_command("supersede", _cmd_doc_supersede, "mark OLD superseded by another document")
     p.add_argument("old"); p.add_argument("--by", required=True)
+    doc_review_commands.register(dsub, common)

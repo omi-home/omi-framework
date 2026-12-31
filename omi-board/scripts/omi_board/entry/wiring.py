@@ -15,6 +15,7 @@ from ..coordination.use_cases.locks import locks as locks_case, unlock
 from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
 from ..documents.adapters.sqlite_documents import SqliteDocuments
+from ..documents.adapters.sqlite_plan_reviews import SqlitePlanReviews
 from ..documents.ports import Ports as DocumentsPorts
 from ..documents.use_cases.show_docs import list_docs as list_docs_case
 from ..documents.use_cases.sync import sync as sync_documents
@@ -108,11 +109,19 @@ class _DocumentsPlans:
         return files_check_case(plans_ports(self.conn, base, base / repo if base is not None else None), plan)
 
 
+class _Documents(SqliteDocuments):
+    def version_id(self, doc_id, number):
+        row = self.conn.execute("SELECT id FROM document_versions WHERE document_id=? AND number=?",
+                                (doc_id, number)).fetchone()
+        return row[0] if row else None
+
+
 def documents_ports(conn: sqlite3.Connection, root: Path | None = None) -> DocumentsPorts:
-    docs = SqliteDocuments(conn)
+    docs = _Documents(conn)
     files = DocFiles(root if root is not None else _root_of(conn))
     ports = DocumentsPorts(docs, files, syncer=_DocumentsSyncer(lambda: ports),
-                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root))
+                           items=_DocumentsItems(conn), plans=_DocumentsPlans(conn, root),
+                           reviews=SqlitePlanReviews(conn))
     return ports
 
 
