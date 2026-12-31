@@ -7,6 +7,7 @@ from ..domain.report import (PARTIAL, _carried_rows, _render_report, _with_parti
 from ..ports import Board, Ports
 from .bugs import bug_files, create_bug, open_qc_bugs, sync_bug_files
 from .features_since import features_since, unreleased_tasks
+from .parent_status import settle, start
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.paths import hub_path
@@ -190,7 +191,8 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
     sha = p.git.hub_sha(repo)
     unreleased = unreleased_tasks(p, sq, repo)
     features = features_since(p, repo, unreleased)
-    criteria = merge_equal([row for feature in features for row in criteria_for(feature, p.docs.read)])
+    written = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+    criteria = merge_equal(written)
     if not criteria:
         if unreleased:
             parents = []
@@ -208,13 +210,27 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
     if handle is None:
         raise SquadError(f"{repo}: a quality control of this repo is already running; wait for its stop line")
     try:
-        return _check(p, sq, repo, key, sha, criteria)
+        rows = []
+        try:
+            start(p, features)
+            stop, rows, notes = _check(p, sq, repo, key, sha, criteria)
+        finally:
+            settle(p, written, rows)   # before the bugs: each one takes its feature back to `in_progress`
+        if stop:
+            return stop
+        try:
+            return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows) + notes)
+        except BaseException as exc:
+            _carry(p, repo, exc, notes)
+            raise
     finally:
         p.locks.unlock(handle)
 
 
-def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[dict]) -> Stop:
-    """The run itself, under the chore's live lock."""
+def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str,
+           criteria: list[dict]) -> tuple[Stop | None, list[dict], list[str]]:
+    """The run itself, under the chore's live lock: (None, the rows of its finished report, notes), or the Stop of a
+    run that ended without one and no rows."""
     p.reports.make_run_folder(key)
     carried, check_ids = _previous(p, sq, key, criteria, sha)
     p.reports.write_criteria(key, [r for r in criteria if r["id"] in check_ids])
@@ -222,7 +238,7 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
         # F8: everything carries over; no agent run, just refresh the sha. A cut-off run's rows may hold a FAIL.
         rows = sorted(carried, key=lambda r: [c["id"] for c in criteria].index(r["id"]))
         p.reports.write_report(key, _render_report(sha, rows))
-        return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows))
+        return None, rows, []
     before, notes = {}, []
     try:
         if sq.quality_control_docker:
@@ -267,10 +283,11 @@ def _check(p: Ports, sq: Squad, repo: str, key: str, sha: str, criteria: list[di
                 p.board.move_stage(key, "done")
         kept_notes = [kept] if kept else []
         if outcome.kind != "ok":
-            return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes))
+            return Stop(key, outcome.kind, _joined(outcome.detail, kept_notes + notes)), [], []
         if rows is None:
-            return Stop(key, "blocked", _joined("quality control agent wrote no acceptance.md", kept_notes + notes))
-        return _stop(p, repo, key, criteria, rows, _stand_in_notes(rows) + notes)
+            return Stop(key, "blocked",
+                        _joined("quality control agent wrote no acceptance.md", kept_notes + notes)), [], []
+        return None, rows, notes
     except BaseException as exc:
         _carry(p, repo, exc, notes)
         raise

@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
+from fake_ports import FakeWarnings
 from omi_squad.quality.adapters.report_files import ReportFiles
 from omi_squad.quality.domain.report import partial_line
 from omi_squad.quality.use_cases.accept import accept, not_verified
@@ -22,8 +23,24 @@ WHOLE_REPORT = ("develop: abc123\n\n" + HEAD
 
 
 class FakeBoard:
-    def call(self, *args):
-        return [{"kind": "chore", "title": "Quality control before release of sandbox/api", "key": "OMI-2"}]
+    """The quality chore OMI-2 and the feature OMI-1 with its merged task OMI-3."""
+
+    def __init__(self):
+        self.feature = {"key": "OMI-1", "kind": "feature", "status": "in_review",
+                        "links": [{"kind": "spec", "target": "docs/specs/s.md"}]}
+
+    def show(self, key):
+        assert key == "OMI-1", key
+        return self.feature
+
+    def call(self, verb, *args):
+        if verb == "move":
+            key, flag, status = args
+            assert (key, flag) == ("OMI-1", "--status"), args
+            self.feature["status"] = status
+            return None
+        return [{"kind": "chore", "title": "Quality control before release of sandbox/api", "key": "OMI-2"},
+                self.feature, {"kind": "task", "key": "OMI-3", "status": "done", "parent": "OMI-1"}]
 
 
 class Accept(unittest.TestCase):
@@ -31,9 +48,15 @@ class Accept(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.sq = Squad(root=Path(self._tmp.name), base_branch="develop", max_parallel=1, max_attempts=3,
                         gate_slots=1, profiles={}, apps=[{"path": "sandbox/api"}], label="x")
-        self.reports = ReportFiles(self.sq, FakeBoard(), Git())
+        self.board, self.warnings, self.develop = FakeBoard(), FakeWarnings(), "abc123"
+        self.reports = ReportFiles(self.sq, self.board, Git())
         self.reports.make_run_folder("OMI-2")
-        self.p = SimpleNamespace(reports=self.reports)
+        self.p = SimpleNamespace(
+            reports=self.reports, board=self.board, warnings=self.warnings,
+            docs=SimpleNamespace(read=lambda path: "## Acceptance criteria\n- It runs\n- It shows a page\n"),
+            git=SimpleNamespace(hub_sha=lambda repo: self.develop),
+            release=SimpleNamespace(plugins=lambda host: None, last_tag=lambda host, pattern: None),
+            state=SimpleNamespace(merge_sha=lambda key: ("abc123", None)))
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -53,6 +76,25 @@ class Accept(unittest.TestCase):
         result = accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
         self.assertEqual(result["accepted"], ["OMI-1.2"])
         self.assertIsNone(partial_line(self.reports.report_text("OMI-2")))
+
+    def test_accept_of_the_last_open_row_sets_the_feature_done(self):
+        self.reports.write_report("OMI-2", WHOLE_REPORT)
+        accept(self.p, self.sq, "sandbox/api", None, "checked by hand")
+        self.assertEqual((self.board.feature["status"], self.warnings.lines), ("done", []))
+
+    def test_accept_of_one_of_two_open_rows_leaves_the_feature_in_review(self):
+        self.reports.write_report("OMI-2", WHOLE_REPORT.replace("PASS", "CANNOT_CHECK"))
+        accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(self.board.feature["status"], "in_review")
+
+    def test_accept_on_a_report_of_an_older_develop_moves_no_feature(self):
+        # Catches: a feature `done` on a report that says nothing about what was merged since.
+        self.develop = "def456"
+        self.reports.write_report("OMI-2", WHOLE_REPORT)
+        result = accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(result["accepted"], ["OMI-1.2"])
+        self.assertIn("accepted: checked by hand", self.reports.report_text("OMI-2"))
+        self.assertEqual(self.board.feature["status"], "in_review")
 
 
 def row(id_, result, evidence, accepted=None):
