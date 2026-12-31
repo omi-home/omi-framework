@@ -424,8 +424,8 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = self.fake.reviewer_writes("No findings.\n\nVerdict: Ship.\n\n" + previous)
         self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-3"])), [("OMI-3", "merged")])
 
-    def test_re_review_diff_lists_only_the_tasks_files_after_develop_moves(self):
-        # Catches: a re-review diffing <reviewed>..HEAD unconstrained and showing the reviewer
+    def test_re_review_range_diff_after_develop_moves_excludes_the_other_task(self):
+        # Catches: a re-review diffing <reviewed>..HEAD after a rebase and showing the reviewer
         # another task's commit that landed on develop between the rounds.
         self._findings_stop()
         self.fake.push_to_develop({"other.go": "package a // elsewhere\n"})
@@ -443,14 +443,17 @@ class HighRisk(PipelineBase):
         self.fake.reviewer = reviewer
         stops = run(self.ports(), self.sq, ["OMI-3"], start="fix", message_file="/runs/OMI-3/fix-1.md")
         self.assertEqual(self.kinds(stops), [("OMI-3", "merged")])
-        self.assertIn("git diff ", seen["request"])
-        self.assertIn("-- shared.go", seen["request"])
+        cmd = re.search(r"git range-diff [^\n`]+", seen["request"]).group(0)
         clone = seen["cwd"]   # the reviewer's clone root (/ws/sandbox/api on the host)
-        # Run the request's own command in the reviewer's clone (with --name-only): only the
-        # task's file may list, never the other.go commit that landed meanwhile.
-        cmd = re.search(r"git diff [^\n`]+", seen["request"]).group(0)
-        listed = git(clone, "diff", "--name-only", *cmd.split()[2:]).splitlines()
-        self.assertEqual(listed, ["shared.go"])
+        # Run the request's own command in the reviewer's clone: only this task's commits may show,
+        # never the other.go commit that landed on develop meanwhile.
+        shown = git(clone, *cmd.split()[1:])
+        self.assertIn("= 1:", shown)   # the earlier commit was already read
+        self.assertIn("> 2:", shown)   # the fix commit to read with `git show <sha>`
+        self.assertNotIn("other.go", shown)
+        self.assertNotIn("feat: elsewhere", shown)
+        new_sha = re.search(r"> 2:  ([0-9a-f]+)", shown).group(1)
+        self.assertIn("shared.go", git(clone, "show", "--stat", new_sha))
         # The merged develop carries both the engineer's first and second change.
         self.assertIn("beta, checked", git(self.fake.hub(), "show", "develop:shared.go"))
         self.assertIn("other.go", git(self.fake.hub(), "ls-tree", "-r", "--name-only", "develop"))
