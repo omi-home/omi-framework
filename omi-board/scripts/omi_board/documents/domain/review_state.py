@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from ...shared.domain.errors import BoardError
-from ..domain.plan_changes import PlanChanges, changes
+from .plan_changes import PlanChanges, changes
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,8 @@ def next_step(review: dict | None, reviewed: str | None, approved: str | None, c
              else "clean" if not findings else "answered")
     if ch is None:
         return Step("review", state, 0, None)
-    if review.get("kind") == "skipped":
-        return Step("none" if not ch else "review", "skipped", 0, ch)
-    if not findings:
-        return Step("none" if not ch else "review", "clean", 0, ch)
+    if state != "answered":
+        return Step("review" if ch else "none", state, 0, ch)
     named = {f.get("task_number") for f in findings}
     remaining = PlanChanges(tuple(t for t in ch.tasks if t not in named), ch.new_tasks, ch.parts)
     if review.get("round") == 1:
