@@ -3,7 +3,7 @@ import unittest
 
 import helpers  # noqa: F401
 from omi_squad.pipeline.domain.findings import new_findings
-from omi_squad.plan.domain.draft_request import finding_line, request, task_numbers, unreadable
+from omi_squad.plan.domain.draft_request import finding_line, plain_findings, request, task_numbers, unreadable
 
 PLAN = "docs/plans/p.md"
 CHECKS = """\
@@ -129,6 +129,39 @@ class Unreadable(unittest.TestCase):
         review = f"{opened}\n\n## Previous findings\n- fixed: {fixed}\n- open: {opened}\n"
         self.assertEqual([("q", opened)], new_findings(review))
         self.assertFalse(unreadable(review))
+
+
+class PlainFindings(unittest.TestCase):
+    def test_plain_findings_reads_each_form(self):
+        rows = [
+            ("plan.md:L12 [Task 2] bug: x", "plan.md:L12: bug: x", True),
+            ("1. plan.md:L12 [Task 2] bug: x", "plan.md:L12: bug: x", True),
+            ("2. plan.md:L3 q: which port?", "plan.md:L3: q: which port?", True),
+            ("- plan.md:L12-L14 [Task 2]: risk: x", "plan.md:L12-L14: risk: x", True),
+            ("plan.md:L12: [Task 2] bug: x", "plan.md:L12: bug: x", True),
+            ("plan.md:L12: bug: x", "plan.md:L12: bug: x", True),
+            ("plan.md:L12 [Task 2] Bug: x", "plan.md:L12 [Task 2] Bug: x", False),
+            ("src/a.go:L9 [Task 2] bug: x", "src/a.go:L9 [Task 2] bug: x", False),
+            ("## Previous findings\n1. plan.md:L12 [Task 2] bug: x",
+             "## Previous findings\n1. plan.md:L12 [Task 2] bug: x", None),
+        ]
+        for given, expected, readable in rows:
+            with self.subTest(given=given):
+                got = plain_findings(given)
+                self.assertEqual(expected, got)
+                if readable is None:
+                    self.assertEqual([], new_findings(got))
+                else:
+                    self.assertEqual(not readable, unreadable(got))
+                    if readable:
+                        self.assertEqual(1, len(new_findings(got)))
+
+    def test_every_line_the_request_shows_is_read_back(self):
+        for finding in FINDINGS:
+            with self.subTest(finding=finding):
+                plain = plain_findings(finding_line(finding))
+                self.assertEqual([(finding["severity"], plain)], new_findings(plain))
+                self.assertFalse(unreadable(plain))
 
 
 class TaskNumbers(unittest.TestCase):

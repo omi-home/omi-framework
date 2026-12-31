@@ -1,5 +1,5 @@
 """review-draft <plan>: the script checks, then an independent reviewer on the plan's text, recorded on the board."""
-from ..domain.draft_request import finding_line, request, task_numbers, unreadable
+from ..domain.draft_request import finding_line, plain_findings, request, task_numbers, unreadable
 from ..ports import Board, Ports
 from ...pipeline.domain.findings import new_findings
 from ...pipeline.domain.stops import Stop
@@ -98,9 +98,13 @@ def _run(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict) -
     written = p.runs.read(key, "review.md")
     if not (written or "").strip():
         return Stop(plan_rel, "blocked", "the reviewer wrote no review.md")
+    written = plain_findings(written)
     found = [line for severity, line in new_findings(written) if severity != "nit"]
     if unreadable(written):
-        return Stop(plan_rel, "blocked", f"a finding could not be read: runs/{key}/review.md")
+        detail = (f"a finding could not be read: runs/{key}/review.md; to keep this review, write its findings as "
+                  "'plan.md:L<a>: <bug|risk|q>: <text>' to a file and run "
+                  f"'omi_board.py doc review-add {plan_rel} --version {version} --round {round_} --from <file>'")
+        return Stop(plan_rel, "blocked", detail)
     # Only the lines counted here: the board would also record an earlier finding restated as fixed.
     p.board.call("doc", "review-add", plan_rel, "--version", version, "--round", str(round_), "--from", "-",
                  stdin="\n".join(found or ["No findings."]) + "\n")
