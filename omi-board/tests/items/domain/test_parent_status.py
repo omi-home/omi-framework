@@ -47,4 +47,4 @@ def test_done_parent_with_a_todo_child_goes_back_to_in_progress():
 
 
 def test_epic_with_all_done_children_is_done():
-    assert parent_status("epic", "in_progress", ["done", "done"], False) == "done"
+    assert parent_status("epic", "in_progress", ["done", "done"], True) == "done"

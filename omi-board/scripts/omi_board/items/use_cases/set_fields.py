@@ -1,11 +1,10 @@
-from ..domain.catalog import _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_parent, check_value
+from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_parent, check_value
 from . import close_parent
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
 
 _ACTIVE_STAGES = ("running", "fixing", "gate", "review", "merging")
-_QC_KINDS = ("feature", "nfr", "change")
 _TASK_STATUSES = tuple(s for s in STATUSES if s != "in_qc")
 
 
@@ -39,7 +38,7 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         if name not in _FIELDS:
             raise BoardError(f"unknown field {name}")
         column, allowed = _FIELDS[name]
-        if name == "status" and item["kind"] not in _QC_KINDS:
+        if name == "status" and item["kind"] not in EPIC_CHILD_KINDS:
             allowed = _TASK_STATUSES
         if value is None and name in _NOT_NULL:
             raise BoardError(f"{name} cannot be empty")
