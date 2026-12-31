@@ -27,6 +27,12 @@ class SqliteReports:
             (number, key, kind, plugin, title, body, int(bool(blocked))))
         return key
 
+    def item_status(self, item_key):
+        row = self.conn.execute("SELECT status FROM items WHERE key=?", (item_key,)).fetchone()
+        if row is None:
+            raise BoardError(f"unknown item {item_key}")
+        return row["status"]
+
     def add_fix(self, key, item_key, origin):
         report = self.require(key)
         item = self.conn.execute("SELECT id FROM items WHERE key=?", (item_key,)).fetchone()
@@ -34,6 +40,13 @@ class SqliteReports:
             raise BoardError(f"unknown item {item_key}")
         self.conn.execute("INSERT OR IGNORE INTO feedback_fixes(report_id, item_id, origin) VALUES (?,?,?)",
                           (report["id"], item["id"], origin))
+
+    def add_fixes_of(self, source_key, target_key):
+        source, target = self.require(source_key), self.require(target_key)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO feedback_fixes(report_id, item_id, origin)"
+            " SELECT ?, item_id, origin FROM feedback_fixes WHERE report_id=?",
+            (target["id"], source["id"]))
 
     def update(self, key, **fields):
         if "same_as" in fields:

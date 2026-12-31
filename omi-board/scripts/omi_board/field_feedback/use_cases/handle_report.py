@@ -39,9 +39,12 @@ def show(p: Ports, key: str) -> dict:
     return _seen(p.reports.get(key))
 
 
-def plan(p: Ports, key: str, item_key: str) -> None:
+def plan(p: Ports, key: str, item_key: str) -> str:
     _require_open(p.reports.get(key))
+    if p.reports.item_status(item_key) == "cancelled":
+        raise BoardError(f"{item_key} is cancelled")
     p.reports.add_fix(key, item_key, "hand")
+    return p.reports.get(key)["status"]
 
 
 def dismiss(p: Ports, key: str, reason: str) -> None:
@@ -64,5 +67,6 @@ def same(p: Ports, key: str, other_key: str) -> None:
     fields = {"body": body}
     if first["blocked"] and not second["blocked"]:
         fields["blocked"] = True
+    p.reports.add_fixes_of(key, other_key)
     p.reports.update(other_key, **fields)
     p.reports.update(key, status="dismissed", reason=f"same as {other_key}", same_as=other_key)

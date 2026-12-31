@@ -101,6 +101,44 @@ def test_plan_adds_a_hand_fix_and_a_repeat_changes_nothing(board):
             p.reports.add_fix(key, "OMI-9", "hand")
 
 
+def test_plan_with_a_cancelled_item_is_refused_and_stores_no_fix(board):
+    reports = SqliteReports(board)
+    key = _add(reports)
+    item = _item(board, status="cancelled")
+    p = field_feedback_ports(board)
+    with pytest.raises(BoardError, match=f"{item} is cancelled"):
+        with transaction(board):
+            plan(p, key, item)
+    assert reports.get(key)["fixes"] == []
+    assert reports.get(key)["status"] == "new"
+
+
+def test_plan_returns_the_status_worked_out_from_the_done_fix(board):
+    reports = SqliteReports(board)
+    p = field_feedback_ports(board)
+    key = _add(reports)
+    done_item = _item(board, "Done fix", "done")
+    with transaction(board):
+        assert plan(p, key, done_item) == "done"
+    assert reports.get(key)["status"] == "done"
+
+    second = _add(reports, title="second")
+    todo_item = _item(board, "Todo fix")
+    another_done = _item(board, "Another done fix", "done")
+    with transaction(board):
+        reports.add_fix(second, todo_item, "plan")
+        assert plan(p, second, another_done) == "planned"
+    assert reports.get(second)["status"] == "planned"
+
+    third = _add(reports, title="third")
+    cancelled_item = _item(board, "Cancelled fix", "cancelled")
+    last_done = _item(board, "Last done fix", "done")
+    with transaction(board):
+        reports.add_fix(third, cancelled_item, "plan")
+        assert plan(p, third, last_done) == "done"
+    assert reports.get(third)["status"] == "done"
+
+
 @pytest.mark.parametrize("action", ["plan", "dismiss", "same"])
 @pytest.mark.parametrize("status", ["done", "dismissed"])
 def test_actions_on_a_closed_report_are_refused(board, action, status):
@@ -168,6 +206,43 @@ def test_same_with_itself_is_refused(board):
     key = _add(SqliteReports(board))
     with pytest.raises(BoardError, match=f"{key} cannot be the same as itself"):
         same(field_feedback_ports(board), key, key)
+
+
+def _fixes_with_origin(conn, key):
+    return conn.execute(
+        "SELECT i.key, f.origin FROM feedback_fixes f JOIN feedback_reports r ON r.id=f.report_id"
+        " JOIN items i ON i.id=f.item_id WHERE r.key=? ORDER BY i.number", (key,)).fetchall()
+
+
+def test_same_transfers_the_fixes_with_their_origin(board):
+    reports = SqliteReports(board)
+    first = _add(reports, title="first")
+    second = _add(reports, title="second")
+    item = _item(board, "Fix item")
+    with transaction(board):
+        reports.add_fix(first, item, "plan")
+    with transaction(board):
+        same(field_feedback_ports(board), first, second)
+    assert reports.get(first)["status"] == "dismissed"
+    assert reports.get(second)["status"] == "planned"
+    assert reports.get(second)["fixes"] == [item]
+    assert [(r["key"], r["origin"]) for r in _fixes_with_origin(board, second)] == [(item, "plan")]
+    assert [(r["key"], r["origin"]) for r in _fixes_with_origin(board, first)] == [(item, "plan")]
+
+
+def test_same_keeps_an_existing_fix_once_with_its_origin(board):
+    reports = SqliteReports(board)
+    first = _add(reports, title="first")
+    second = _add(reports, title="second")
+    item = _item(board, "Fix item")
+    with transaction(board):
+        reports.add_fix(first, item, "hand")
+        reports.add_fix(second, item, "plan")
+    with transaction(board):
+        same(field_feedback_ports(board), first, second)
+    assert reports.get(second)["fixes"] == [item]
+    assert [(r["key"], r["origin"]) for r in _fixes_with_origin(board, second)] == [(item, "plan")]
+    assert [(r["key"], r["origin"]) for r in _fixes_with_origin(board, first)] == [(item, "hand")]
 
 
 def test_same_onto_a_dismissed_one_is_refused(board):

@@ -102,6 +102,64 @@ class FeedbackCli(unittest.TestCase):
         self.assertEqual(self._json("list", "--status", "planned")[0]["fixes"], ["OMI-1"])
         self.assertEqual(self._json("show", key)["fixes"], ["OMI-1"])
 
+    def test_plan_with_an_unknown_item_exits_1(self):
+        key = self._add()
+        self.assertEqual(self._cli("plan", key, "--item", "OMI-9"),
+                         (1, "", "omi-board: unknown item OMI-9\n"))
+        self.assertEqual(self._json("show", key)["fixes"], [])
+
+    def test_plan_with_a_cancelled_item_exits_1_and_stores_no_fix(self):
+        run_cli(self.root, "add", "task", "Fix the gate")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "no")
+        key = self._add()
+        self.assertEqual(self._cli("plan", key, "--item", "OMI-1"),
+                         (1, "", "omi-board: OMI-1 is cancelled\n"))
+        self.assertEqual(self._json("show", key)["fixes"], [])
+        self.assertEqual(self._json("show", key)["status"], "new")
+
+    def test_plan_with_a_done_item_prints_the_real_status(self):
+        run_cli(self.root, "add", "task", "Fix the gate")
+        run_cli(self.root, "move", "OMI-1", "--status", "done")
+        key = self._add()
+        self.assertEqual(self._cli("plan", key, "--item", "OMI-1"), (0, f"{key}: done in OMI-1\n", ""))
+        self.assertEqual(self._json("show", key)["status"], "done")
+
+        run_cli(self.root, "add", "task", "Still open")
+        second = self._add("second problem")
+        self.assertEqual(self._cli("plan", second, "--item", "OMI-2"),
+                         (0, f"{second}: planned in OMI-2\n", ""))
+        self.assertEqual(self._cli("plan", second, "--item", "OMI-1"), (0, f"{second}: planned in OMI-1\n", ""))
+        self.assertEqual(self._json("show", second)["fixes"], ["OMI-1", "OMI-2"])
+        self.assertEqual(self._json("show", second)["status"], "planned")
+
+    def test_same_transfers_the_fixes_with_their_origin(self):
+        run_cli(self.root, "add", "task", "Fix item")
+        first = self._add("first")
+        second = self._add("second")
+        self.assertEqual(self._cli("plan", first, "--item", "OMI-1"), (0, f"{first}: planned in OMI-1\n", ""))
+        self.assertEqual(self._cli("same", first, second), (0, f"{first}: same as {second}\n", ""))
+        rows = {r["key"]: r for r in self._json("list")}
+        self.assertEqual((rows[first]["status"], rows[second]["status"], rows[second]["fixes"]),
+                         ("dismissed", "planned", ["OMI-1"]))
+        conn = open_board(self.root)
+        try:
+            origins = conn.execute(
+                "SELECT i.key, f.origin FROM feedback_fixes f JOIN feedback_reports r ON r.id=f.report_id"
+                " JOIN items i ON i.id=f.item_id WHERE r.key=?", (second,)).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual([(r["key"], r["origin"]) for r in origins], [("OMI-1", "hand")])
+
+    def test_same_keeps_a_fix_the_target_already_has_once(self):
+        run_cli(self.root, "add", "task", "Fix item")
+        first = self._add("first")
+        second = self._add("second")
+        self.assertEqual(self._cli("plan", first, "--item", "OMI-1"), (0, f"{first}: planned in OMI-1\n", ""))
+        self.assertEqual(self._cli("plan", second, "--item", "OMI-1"), (0, f"{second}: planned in OMI-1\n", ""))
+        self.assertEqual(self._cli("same", first, second), (0, f"{first}: same as {second}\n", ""))
+        self.assertEqual(self._json("show", second)["fixes"], ["OMI-1"])
+        self.assertEqual(self._json("show", second)["status"], "planned")
+
     def test_dismiss_stores_the_reason(self):
         key = self._add()
         self.assertEqual(self._cli("dismiss", key, "--reason", "not ours"), (0, f"{key}: dismissed\n", ""))

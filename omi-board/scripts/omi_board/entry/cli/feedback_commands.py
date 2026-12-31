@@ -38,8 +38,8 @@ def _cmd_show(args, conn, root):
 
 
 def _cmd_plan(args, conn, root):
-    plan(wiring.field_feedback_ports(conn), args.key, args.item)
-    return {"key": args.key, "item": args.item}, f"{args.key}: planned in {args.item}"
+    status = plan(wiring.field_feedback_ports(conn), args.key, args.item)
+    return {"key": args.key, "item": args.item, "status": status}, f"{args.key}: {status} in {args.item}"
 
 
 def _cmd_dismiss(args, conn, root):
