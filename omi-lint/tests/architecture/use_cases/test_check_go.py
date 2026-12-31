@@ -74,12 +74,12 @@ def run(app_path, files):
     return check_go(cfg, FakeFileSource(texts, root), GoImports())
 
 
-def run_layers(app_path, gomod_at, files, extra=None):
+def run_layers(app_path, gomod_at, files, extra=None, layers=None, pure_layers=None):
     """check_go for a by-layer app (`layers` in its settings) with the nearest go.mod at
     `gomod_at`; `files` are app-relative with `{M}` for the app's import path."""
     tmp = tempfile.mkdtemp()
-    app = {"path": app_path, "stack": "go", "layers": LAYERS,
-           "pure_layers": ["internal/domain", "internal/app"]}
+    app = {"path": app_path, "stack": "go", "layers": LAYERS if layers is None else layers,
+           "pure_layers": ["internal/domain", "internal/app"] if pure_layers is None else pure_layers}
     root = make_project(tmp, {"apps": [app], "architecture": True}, {f"{app_path}/.keep": ""})
     below = app_path if gomod_at == "." else app_path[len(gomod_at) + 1:]
     prefix = MOD if below == "" else f"{MOD}/{below}"
@@ -240,6 +240,18 @@ class CheckGo(unittest.TestCase):
         # Catches: a declared layers table ignored, so a by-layer app is read as feature folders.
         self.assertEqual(run_layers("api", "api", by_layer("{M}")), [])
         self.assertEqual(run_layers("services/api", ".", by_layer("{M}")), [])
+
+    def test_declared_contracts_layer_is_clean(self):
+        # Catches: a declared layer beside internal/ treated as feature folders or refused as `layout`.
+        files = {
+            "contracts/events.go": 'package contracts\nimport "time"\n',
+            "contracts/events_test.go": "package contracts\n",
+            "internal/app/create.go": 'package app\nimport "{M}/contracts"\n',
+            "internal/app/create_test.go": "package app\n",
+            "cmd/api/main.go": 'package main\nimport "{M}/internal/app"\n',
+        }
+        layers = {"contracts": [], "internal/app": ["contracts"]}
+        self.assertEqual(run_layers("api", "api", files, layers=layers, pure_layers=[]), [])
 
     def test_by_layer_refusals(self):
         # Catches: imports a declared table forbids passing, and flat files passing,

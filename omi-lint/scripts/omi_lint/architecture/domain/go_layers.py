@@ -47,16 +47,16 @@ def problem(table: LayerTable, src: str, package: str, folder: str | None) -> tu
         if parts[:1] == ["cmd"]:
             return (f"{src} imports {package} (cmd/)",
                     f"move the shared code out of cmd/: {src} may import {may}")
-        if parts[:1] == ["internal"]:
-            dst = layer_of(table, folder)
-            if dst is None:
+        dst = layer_of(table, folder)
+        if dst is None:
+            if parts[:1] == ["internal"]:
                 return (f"{src} imports {package}, which is in no declared layer",
                         f"{src} may import {may}; add the folder to layers to import it")
-            if dst == src or dst in table.imports[src]:
-                return None
-            return (f"{src} imports {dst} ({package})",
-                    f"{src} may import {may}")
-        return None
+            return None
+        if dst == src or dst in table.imports[src]:
+            return None
+        return (f"{src} imports {dst} ({package})",
+                f"{src} may import {may}")
     if src in table.pure and is_go_io(package):
         return (f"{src} imports {package} (I/O)",
                 "move the I/O behind a port in a non-pure layer")

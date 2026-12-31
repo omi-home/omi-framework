@@ -235,14 +235,40 @@ class PacketText(unittest.TestCase):
         self.assertIn("minibox/api", str(ctx.exception))
         self.assertIn("'layers' needs stack 'go'", str(ctx.exception))
 
-    def test_layout_key_outside_internal_raises_naming_the_app(self):
-        # Catches: a key outside internal/ (or with a .. part) described as a layer instead of refused.
-        for key in ("cmd/api", "domain", "internal/../domain"):
+    def test_layout_accepts_folders_below_the_app_but_cmd(self):
+        # Catches: a layer beside internal/ (contracts/, domain/) refused like cmd/.
+        for key in ("contracts", "database", "internal/domain", "domain"):
+            with self.subTest(key=key):
+                app = {"path": "minibox/api", "stack": "go", "layers": {key: []}}
+                self.assertEqual(packet_text.layout([app], "minibox"),
+                                 "- `minibox/api`: laid out by layer; this replaces the feature layout there. "
+                                 f"`cmd/` may import every layer.\n  - `{key}`: imports no other layer")
+
+    def test_layout_refuses_cmd_layers(self):
+        # Catches: cmd/ described as a layer instead of refused.
+        for key in ("cmd", "cmd/api"):
             with self.subTest(key=key):
                 app = {"path": "minibox/api", "stack": "go", "layers": {key: []}}
                 with self.assertRaises(SquadError) as ctx:
                     packet_text.layout([app], "minibox")
-                self.assertIn("minibox/api", str(ctx.exception))
+                self.assertEqual(str(ctx.exception),
+                                 f"minibox/api: layer '{key}' is the entry, not a layer")
+
+    def test_layout_refuses_folders_not_below_the_app_and_dotdot(self):
+        # Catches: an absolute key, '.' or '' or a '..' part accepted as a layer.
+        samples = {
+            "/internal/domain": "minibox/api: layer '/internal/domain' must be a folder below the app",
+            ".": "minibox/api: layer '.' must be a folder below the app",
+            "": "minibox/api: layer '' must be a folder below the app",
+            "internal/../domain": "minibox/api: layer 'internal/../domain' must not contain '..'",
+            "contracts/../x": "minibox/api: layer 'contracts/../x' must not contain '..'",
+        }
+        for key, expected in samples.items():
+            with self.subTest(key=key):
+                app = {"path": "minibox/api", "stack": "go", "layers": {key: []}}
+                with self.assertRaises(SquadError) as ctx:
+                    packet_text.layout([app], "minibox")
+                self.assertEqual(str(ctx.exception), expected)
 
     def test_layout_pure_layers_without_layers_raises_naming_the_app(self):
         # Catches: pure_layers alone silently dropped, leaving the packet without the layout it was promised.

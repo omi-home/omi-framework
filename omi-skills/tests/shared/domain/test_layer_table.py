@@ -77,19 +77,36 @@ class LayerTableParse(unittest.TestCase):
             with self.subTest(layers=layers), self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
                 parse({"stack": "go", "layers": layers}, WHERE)
 
-    def test_rejects_key_outside_internal(self):
-        for key in ("cmd/api", "domain", "pkg/domain", "internal", ""):
-            with self.subTest(key=key), self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
-                try:
+    def test_accepts_folders_below_the_app(self):
+        # Catches: a declared layer beside internal/ (contracts/, database/) refused.
+        for key in ("contracts", "database", "internal/domain"):
+            with self.subTest(key=key):
+                table = parse({"stack": "go", "layers": {key: []}}, WHERE)
+                self.assertEqual(table.imports, {key: ()})
+
+    def test_refuses_cmd_as_the_entry(self):
+        # Catches: cmd/ accepted as a layer, or refused with the old 'not below internal/' text.
+        for key in ("cmd", "cmd/api"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError) as ctx:
                     parse({"stack": "go", "layers": {key: []}}, WHERE)
-                except ConfigError as e:
-                    self.assertIn(repr(key) if key else "''", str(e))
-                    raise
+                self.assertEqual(str(ctx.exception), f"{WHERE}: layer '{key}' is the entry, not a layer")
+
+    def test_refuses_folder_not_below_the_app(self):
+        # Catches: an absolute key, '.' or '' accepted as a layer.
+        for key in ("/internal/domain", ".", ""):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError) as ctx:
+                    parse({"stack": "go", "layers": {key: []}}, WHERE)
+                self.assertEqual(str(ctx.exception), f"{WHERE}: layer '{key}' must be a folder below the app")
 
     def test_rejects_dotdot_part(self):
-        for key in ("internal/../domain", "internal/a/../b"):
-            with self.subTest(key=key), self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):
-                parse({"stack": "go", "layers": {key: []}}, WHERE)
+        # Catches: '..' escaping the app through a declared layer.
+        for key in ("internal/../domain", "contracts/../x", "internal/a/../b"):
+            with self.subTest(key=key):
+                with self.assertRaises(ConfigError) as ctx:
+                    parse({"stack": "go", "layers": {key: []}}, WHERE)
+                self.assertEqual(str(ctx.exception), f"{WHERE}: layer '{key}' must not contain '..'")
 
     def test_rejects_duplicate_after_normalisation(self):
         with self.assertRaisesRegex(ConfigError, r"^apps\[0\]"):

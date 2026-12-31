@@ -12,6 +12,10 @@ def in_migrations(rel: str, glob: str | None) -> bool:
 def _layout(app, rules, rel: str) -> Violation | None:
     if rel.split("/", 1)[0] in TEST_DIRS:
         return None
+    if rel.endswith(".go") and app.layers is not None:
+        folder = rel.split("/")[:-1]
+        if any("/".join(folder[:i]) in app.layers.imports for i in range(1, len(folder) + 1)):
+            return None
     project_path = app.project_path(rel)
     if rules.next_app and NEXT_APP.match(rel):
         stem = rel.rsplit("/", 1)[-1].split(".", 1)[0]

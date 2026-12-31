@@ -106,6 +106,22 @@ class ConfigContract(unittest.TestCase):
         root = make_project(self.tmp, cfg, {"api/go.mod": "module example.com/x\n"})
         self.assert_same(root, "layers, pure_layers, both verify forms")
 
+    def test_layers_below_the_app_but_cmd(self):
+        # Catches: one reader refusing a contracts/ layer, or accepting cmd/api as a layer.
+        good = {"apps": [{"path": "api", "stack": "go",
+                          "layers": {"contracts": [], "internal/app": ["contracts"]}}]}
+        root = make_project(self.tmp, good, {"api/go.mod": "module example.com/x\n"})
+        self.assert_same(root, "contracts layer")
+        a, _ = self.both(root)
+        self.assertEqual(a[0], "ok", a)
+        sub = Path(self.tmp) / "cmd_entry"
+        bad = {"apps": [{"path": "api", "stack": "go", "layers": {"cmd/api": []}}]}
+        root = make_project(str(sub), bad, {"api/go.mod": "module example.com/x\n"})
+        self.assert_same(root, "cmd/api layer")
+        a, _ = self.both(root)
+        self.assertEqual(a, ("err", ".omi/omi-setting.json: skills.apps[0]: "
+                                   "layer 'cmd/api' is the entry, not a layer"))
+
     def test_lint_and_coverage(self):
         # Catches: one reader dropping `lint` or `coverage`, or refusing them with other words.
         def one(**keys):

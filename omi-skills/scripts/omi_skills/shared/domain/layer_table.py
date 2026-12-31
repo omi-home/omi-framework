@@ -36,8 +36,10 @@ def parse(raw: dict, where: str) -> LayerTable | None:
     imports: dict[str, tuple[str, ...]] = {}
     for key, value in layers.items():
         folder = _folder(key)
-        if not folder.startswith("internal/"):
-            raise ConfigError(f"{where}: layer '{folder}' is not below 'internal/'")
+        if folder.split("/")[0] == "cmd":
+            raise ConfigError(f"{where}: layer '{folder}' is the entry, not a layer")
+        if not folder or folder.startswith("/"):
+            raise ConfigError(f"{where}: layer '{key}' must be a folder below the app")
         if ".." in folder.split("/"):
             raise ConfigError(f"{where}: layer '{folder}' must not contain '..'")
         if folder in imports:

@@ -359,6 +359,14 @@ class SkillLint(unittest.TestCase):
                       text)
         self.assertIn("`?`, and every other character, `[` too, is literal", text)
 
+    def test_config_documents_layers_below_the_app_but_cmd(self):
+        # Catches: config.md still restricting declared Go layers to internal/ and omitting contracts/.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].layers` |"))
+        self.assertIn("any folder below the app but `cmd`", row)
+        self.assertIn("`contracts` for the event types other services import", row)
+        self.assertIn('"contracts": []', row)
+
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)

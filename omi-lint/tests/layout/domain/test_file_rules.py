@@ -3,6 +3,7 @@ import unittest
 import helpers  # noqa: F401
 from omi_lint.layout.domain.file_rules import path_violations
 from omi_lint.shared.domain.config import App
+from omi_lint.shared.domain.layer_table import LayerTable
 from omi_lint.shared.domain.stacks import STACKS
 
 
@@ -23,6 +24,18 @@ class FileRules(unittest.TestCase):
             self.assertEqual(path_violations(app, STACKS["python"], rel, set()), [], rel)
         old = path_violations(app, STACKS["python"], "src/shop_api/main.py", set())
         self.assertEqual(old, [])
+
+    def test_go_declared_layer_outside_internal_is_in_the_layout(self):
+        # Catches: a .go file in a declared layer beside internal/ reported as `layout`,
+        # or a whole-part prefix (contractsx) accepted because it starts with the layer name.
+        app = App(path="api", stack="go", layers=LayerTable({"contracts": ()}))
+        self.assertEqual(path_violations(app, STACKS["go"], "contracts/events.go", set()), [])
+        self.assertEqual(path_violations(app, STACKS["go"], "contracts/sub/events.go", set()), [])
+        plain = App(path="api", stack="go")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(plain, STACKS["go"], "contracts/events.go", set())],
+                         [("layout", "api/contracts/events.go")])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "contractsx/a.go", set())],
+                         [("layout", "api/contractsx/a.go")])
 
     def test_nextjs_proxy_is_an_entry(self):
         app = App(path="web", stack="nextjs")
