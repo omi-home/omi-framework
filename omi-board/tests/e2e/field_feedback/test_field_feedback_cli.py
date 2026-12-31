@@ -70,7 +70,7 @@ class FieldFeedback(unittest.TestCase):
 
     def test_an_idea_with_one_line_of_text(self):
         self.body.write_text("One line of text.\n", encoding="utf-8")
-        self.assertEqual(self.add("--kind", "idea", "--title", "omi-board: a feedback page"),
+        self.assertEqual(self.add(kind="idea", title="omi-board: a feedback page"),
                          (0, "FB-1 (new)\n", ""))
         report = self.reports()[0]
         self.assertEqual((report["kind"], report["plugin"], report["title"]),
@@ -79,7 +79,7 @@ class FieldFeedback(unittest.TestCase):
 
     def test_an_empty_idea_exits_1_and_files_nothing(self):
         self.body.write_text("  \n", encoding="utf-8")
-        code, out, err = self.add("--kind", "idea", "--title", "omi-board: a feedback page")
+        code, out, err = self.add(kind="idea", title="omi-board: a feedback page")
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err, "omi-board: field-feedback: the body is empty\n")
         self.assertEqual(self.reports(), [])
