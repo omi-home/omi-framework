@@ -25,9 +25,8 @@ const reviewSkipped = (item) => {
 
 const FILTER_FIELDS = ["milestone", "kind", "status", "priority", "risk"];
 
-function inFilter(x, filter, items) {
+function inFilter(x, filter) {
   if (!filter) return true;
-  if (filter.hideDone && !TASK_KINDS.includes(x.kind) && containerDone(x, items)) return false;
   if (filter.hideDone && isClosed(x)) return false;
   return FILTER_FIELDS.every((k) => !filter[k]?.length || filter[k].includes(x[k]));
 }
@@ -35,7 +34,7 @@ function inFilter(x, filter, items) {
 export function filterItems(items, { repo = null, text = "", filter = null } = {}) {
   const q = (text || "").toLowerCase();
   const ok = (x) =>
-    (!repo || x.repo === repo) && inFilter(x, filter, items) &&
+    (!repo || x.repo === repo) && inFilter(x, filter) &&
     (!q || x.key.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q));
   const matched = new Set(items.filter(ok).map((x) => x.key));
   const keep = new Set(matched);
