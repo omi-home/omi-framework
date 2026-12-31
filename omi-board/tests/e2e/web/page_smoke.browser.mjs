@@ -385,8 +385,12 @@ test("feedback page: key 6, Enter opens a report, reload keeps it, filters, fix 
       await page.click(`[data-feedback="${fb}"]`);
       await page.waitForSelector("#panel header");
       await page.keyboard.press("1");
-      await page.waitForFunction(() => !document.body.classList.contains("open"));
-      assert.equal(await page.locator("#panel header").count(), 0);
+      await page.waitForFunction(() => {
+        const p = document.querySelector("#panel");
+        return !document.body.classList.contains("open") && !location.hash.includes("fb=")
+          && p.getBoundingClientRect().left >= innerWidth - 1;
+      });
+      await page.waitForSelector("#content .card");
       assert.deepEqual(errors, []);
     } finally {
       if (page) await page.close().catch(() => {});
