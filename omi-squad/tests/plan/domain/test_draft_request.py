@@ -124,10 +124,9 @@ class Unreadable(unittest.TestCase):
     def test_a_review_in_the_asked_round_2_form(self):
         fixed = "plan.md:L12: bug: no such function"
         opened = "plan.md:L3: q: which port?"
-        previous = f"{fixed}\n{opened}\n"
-        review = f"{fixed}\n\n## Previous findings\n- fixed: {fixed}\n- open: {opened}\n"
+        review = f"{opened}\n\n## Previous findings\n- fixed: {fixed}\n- open: {opened}\n"
+        self.assertEqual([("q", opened)], new_findings(review))
         self.assertFalse(unreadable(review))
-        self.assertEqual([("bug", fixed)], new_findings(review, previous))
 
 
 class TaskNumbers(unittest.TestCase):
