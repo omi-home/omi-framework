@@ -178,6 +178,12 @@ class SkillLint(unittest.TestCase):
         for term in ("**Depends:**", "**Risk:** low | medium | high · **Level:** low | medium | high", "**Design:**"):
             self.assertIn(term, text)
 
+    def test_plan_names_feedback_it_fixes(self):
+        # Catches: a plan task fixing a board feedback report without naming it, so the report never closes.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Fixes:** FB-81, FB-90", text)
+        self.assertIn("the report closes when the task is done", text)
+
     def test_plan_runs_only_the_task_tests(self):
         # Catches: a plan whose Run step names a whole test folder, so the engineer reruns a suite the gate runs.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")

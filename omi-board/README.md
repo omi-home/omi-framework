@@ -18,7 +18,7 @@ Start a new session to load the `board` skill. Requires Python 3.11+ (stdlib onl
 - `<workspace>/.omi/board/board.db`: SQLite, WAL mode, `busy_timeout` 5 s, so parallel processes can write. Schema and erDiagram: [docs/database/board.md](docs/database/board.md).
 - `<workspace>/.omi/board/backups/board-<UTC time>.db`: `import-plan` makes one when the board already has items; `backup` makes one on demand; the newest 10 are kept.
 - `<workspace>/.omi/board/backups/board-before-v<n>-<UTC time>.db`: made before the first command upgrades an older board to schema v`<n>`; the stderr notice gives the path. These copies are never rotated out by `backup`.
-- Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
+- Item keys are `<prefix>-<n>` (`OMI-12`), findings `F-<n>`, feedback `FB-<n>`; numbers are never reused. The prefix is `board.idPrefix` in `.omi/omi-setting.json` (default `OMI`, 2–10 capital letters or digits).
 
 To go back: stop every omi-board and squad command, install the older plugins, delete `board.db-wal` and `board.db-shm`, then copy the file over `board.db` (use the path from the notice in place of the example below). When several board-before-v<n> copies come from one upgrade, restore the oldest: the later ones were made of a board that was already partly upgraded.
 
@@ -58,7 +58,8 @@ cp .omi/board/backups/board-before-v20-20261230T120000Z.db .omi/board/board.db
 | `agent-run add <KEY> [--slot --profile --skills '<json>' --harness --model --effort --session --input-tokens --output-tokens --cache-read-tokens --cache-creation-tokens --cost --duration-ms --outcome --account]` / `agent-run list [<KEY>]` | cost of each agent run, with totals |
 | `squad-config ...` | omi-squad settings, accounts and profiles; see [squad-config](#squad-config) |
 | `finding add\|list\|show\|match\|plan\|release\|resolve\|dismiss` | review findings that do not block a merge (see the `board` skill) |
-| `field-feedback add --kind bug\|change --title T --body-file F\|- [--project NAME] [--blocked] [--redact WORD ...]` | file a framework report from a project: sanitized (refused with too much project detail), label `field-feedback`, a repeat of an open report adds an occurrence |
+| `field-feedback add --kind bug\|change\|idea --title T --body-file F\|- [--project NAME] [--blocked] [--redact WORD ...]` | file a framework report from a project: sanitized (refused with too much project detail), key `FB-n`, a repeat of an open report adds an occurrence |
+| `feedback list [--status --plugin]` / `show <KEY>` / `plan <KEY> --item <ITEM>` / `dismiss <KEY> --reason TEXT` / `same <KEY> <KEY>` / `adopt <ITEM> [--kind --plugin]` | framework feedback reports `FB-n`: `list` columns KEY KIND STATUS PLUGIN SEEN FIXES TITLE; `plan` links a fix by hand, `dismiss` closes with a reason, `same` joins a duplicate onto another report, `adopt` moves an old item into feedback |
 | `doc sync` / `doc list [--kind --status]` / `doc show <ref> [--version n]` / `doc diff <ref> [--from n --to m]` | specs, plans and designs of `docs/` snapshotted as versions (a new one only when the sha256 changes; the files are never written). `list` columns KIND STATUS CHANGED VERSIONS PATH TITLE; `CHANGED` is `yes` when edited since approval, `missing` when the file is gone. `<ref>` is a workspace-relative path or an id |
 | `doc approve <path> [--by user]` / `doc supersede <old> --by <new>` | approve the path's latest version (it is synced first); mark a document superseded. Unknown ref: exit 1 `omi-board: no document <ref>` |
 | `backup` | copy the board into `backups/` |

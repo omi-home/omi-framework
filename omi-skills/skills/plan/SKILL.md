@@ -46,6 +46,7 @@ test missing from both.
   that needs them. Never split below one testable result: each task costs a gate and maybe a review.
 - A task has 1-4 source files (tests and documents do not count) and about 12 rules in
   its Interfaces; above that, split it, or give the reason in the task.
+- A task that fixes a feedback report on the board names it in a line `**Fixes:** FB-81, FB-90`, and the report closes when the task is done.
 - A medium or high task lists its error and edge cases as a table, input to result; each
   row is a test, and each message is given word for word.
 - A task names an existing function or file whose pattern to copy, and the signature of

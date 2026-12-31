@@ -54,8 +54,8 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.
-- **Field feedback, in the framework workspace at session start:** `<omi-board> list --label field-feedback --status todo`; report the items to the user and check each claim against the framework code:
-  a fix becomes a plan task, a gap goes to `brainstorm`, not the framework's fault is `<omi-board> move OMI-170 --status cancelled --reason "<why>"`.
+- **Field feedback, in the framework workspace at session start:** `<omi-board> feedback list --status new`; report them to the user and check each claim against the framework code: a fix becomes a plan task with a line `**Fixes:** FB-n`, or `<omi-board> feedback plan FB-n --item OMI-n`;
+  the same problem twice is `<omi-board> feedback same FB-n FB-m`; not the framework's fault is `<omi-board> feedback dismiss FB-n --reason "<why>"`; main's own ideas: `<omi-board> field-feedback add --kind idea ...`, never a loose item.
 
 ## Squad settings
 
