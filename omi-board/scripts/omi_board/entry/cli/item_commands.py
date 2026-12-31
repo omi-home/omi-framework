@@ -1,12 +1,12 @@
 import sys
 
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
 from .. import wiring
 from .args import _file_arg, _nullable, _read_text
-from .output import _changed, _show_text, _table
+from .output import _changed, _keys_out, _show_text, _table
 
 _LIST_STATUSES = ("ready", "waiting", *catalog.STATUSES)
 
@@ -79,6 +79,10 @@ def _cmd_edit(args, conn, root):
 
 def _cmd_move(args, conn, root):
     p = wiring.items_ports(conn, root)
+    if args.children:
+        if len(args.keys) != 1 or args.status != "cancelled":
+            raise BoardError("move <KEY> --status cancelled --reason TEXT [--children]: --children is only for cancelling one item")
+        return _keys_out(cancel_tree_case.cancel_tree(p, args.keys[0], args.reason, True, args.actor))
     if args.parent is not None:
         if args.reason is not None:
             raise BoardError("a cancel reason needs --status cancelled")
@@ -90,6 +94,8 @@ def _cmd_move(args, conn, root):
     if len(args.keys) > 1:
         raise BoardError("move <KEY>... takes --parent; --status and --stage take one key")
     fields = {"status": args.status} if args.status is not None else {"stage": args.stage}
+    if args.status == "cancelled":
+        cancel_tree_case.check_tree(p, args.keys[0], args.reason, False)
     return _changed(args.keys[0], set_fields.set_fields(p, args.keys[0], args.actor, reason=args.reason, **fields))
 
 
@@ -173,6 +179,7 @@ def register(sub, common, command):
     group.add_argument("--parent", help="a parent key or none (several keys take only --parent)")
     group.add_argument("--status"); group.add_argument("--stage")
     p.add_argument("--reason", help="required with --status cancelled")
+    p.add_argument("--children", action="store_true", help="with --status cancelled, cancel open children too")
 
     p = command("plan-review", _cmd_plan_review, "record a parent's plan review")
     p.add_argument("key"); p.add_argument("state"); p.add_argument("--findings", type=int)

@@ -845,6 +845,47 @@ class Items(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
 
+    def test_cancel_parent_with_open_children_is_refused_without_children(self):
+        run_cli(self.root, "add", "feature", "F")              # OMI-1
+        run_cli(self.root, "add", "task", "A", "--parent", "OMI-1")  # OMI-2
+        run_cli(self.root, "add", "task", "B", "--parent", "OMI-1")  # OMI-3
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("OMI-1 has open children: OMI-2, OMI-3; add --children to cancel them too", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["status"], "todo")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-3")["status"], "todo")
+
+    def test_cancel_with_children_cancels_the_open_ones_and_parent_with_the_reason(self):
+        run_cli(self.root, "add", "feature", "F")              # OMI-1
+        for title in ("Done", "A", "B"):
+            run_cli(self.root, "add", "task", title, "--parent", "OMI-1")
+        self.assertEqual(run_cli(self.root, "move", "OMI-2", "--status", "done")[0], 0)
+        code, out, err = run_cli(self.root, "move", "OMI-1", "--status", "cancelled",
+                                 "--reason", "scope cut", "--children", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"keys": ["OMI-3", "OMI-4", "OMI-1"]})
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-2")["status"], "done")
+        for key in ("OMI-1", "OMI-3", "OMI-4"):
+            self.assertEqual(run_cli_json(self.root, "show", key)["status"], "cancelled")
+            fields = [(e["field"], e["new"]) for e in run_cli_json(self.root, "history", key)]
+            self.assertIn(("cancelled", "scope cut"), fields)
+
+    def test_children_with_anything_else_is_a_usage_error(self):
+        run_cli(self.root, "add", "feature", "F")
+        run_cli(self.root, "add", "task", "T")
+        for args in (("move", "OMI-1", "--status", "done", "--children"),
+                     ("move", "OMI-1", "--stage", "running", "--children"),
+                     ("move", "OMI-2", "--parent", "OMI-1", "--children"),
+                     ("move", "OMI-1", "OMI-2", "--status", "cancelled", "--reason", "x", "--children")):
+            code, out, err = run_cli(self.root, *args)
+            self.assertEqual(code, 1, args)
+            self.assertEqual(out, "")
+            self.assertIn("--children", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],
