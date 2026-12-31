@@ -43,6 +43,7 @@ def test_todo_parent_waits_for_the_union_of_all_open_children():
         row("OMI-5", 5, parent="OMI-1", depends_on=["OMI-4"]),
         row("OMI-6", 6, parent="OMI-1", depends_on=["OMI-3", "OMI-4"]),
         row("OMI-7", 7, status="done", parent="OMI-1", depends_on=["OMI-3"]),
+        row("OMI-8", 8, status="cancelled", parent="OMI-1"),
     ]
     assert waits_for(items)["OMI-1"] == ["OMI-3", "OMI-4"]
 
