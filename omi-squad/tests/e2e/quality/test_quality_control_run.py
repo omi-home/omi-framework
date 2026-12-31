@@ -482,14 +482,14 @@ class QualityControlRun(unittest.TestCase):
         first = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(first.kind, "failed")
         bug = [i for i in self.board.call("list") if i["kind"] == "bug"][0]
-        self.assertEqual(self.board.show("OMI-1")["status"], "todo")  # the open bug keeps the feature open
-        self.board.move_status(bug["key"], "done")  # the fix lands: the feature closes by itself
-        self.assertEqual(self.board.show("OMI-1")["status"], "done")
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_progress")  # the open bug keeps the feature open
+        self.board.move_status(bug["key"], "done")  # the fix lands: the feature waits for quality control
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_review")
         second = run(self.ports(), self.sq, "sandbox/api")
         self.assertEqual(second.kind, "failed")
         bugs = [i for i in self.board.call("list") if i["kind"] == "bug"]
         self.assertEqual(len(bugs), 2)
-        self.assertEqual(self.board.show("OMI-1")["status"], "todo")
+        self.assertEqual(self.board.show("OMI-1")["status"], "in_progress")
 
     def test_cancelled_quality_bug_is_not_reused(self):
         # Catches: a quality FAIL reusing a cancelled bug, which never runs again, instead of

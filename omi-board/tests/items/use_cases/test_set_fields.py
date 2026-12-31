@@ -85,3 +85,19 @@ def test_set_fields_rejects_unknown_field_and_self_parent(board):
     with transaction(conn), pytest.raises(BoardError) as exc:
         set_fields(p, "OMI-1", "main", parent="OMI-1")
     assert str(exc.value) == "OMI-1 cannot be its own parent"
+
+
+def test_set_fields_refuses_in_qc_on_a_task(board):
+    conn, p = board
+    _add(board, "task", "T")
+    with transaction(conn), pytest.raises(BoardError) as exc:
+        set_fields(p, "OMI-1", "main", status="in_qc")
+    assert str(exc.value) == "status 'in_qc' must be one of todo|in_progress|in_review|done|blocked|cancelled"
+
+
+def test_set_fields_allows_in_qc_on_a_feature(board):
+    conn, p = board
+    _add(board, "feature", "F")
+    with transaction(conn):
+        assert set_fields(p, "OMI-1", "main", status="in_qc") == ["status"]
+    assert get_item(p, "OMI-1")["status"] == "in_qc"

@@ -180,9 +180,10 @@ class _PlansItems:
 
 class _AdoptItems(SqliteItems):
     def sync_feature(self, parent_id):
+        only = parent_id if not self.child_statuses(parent_id) else None
         closed = SimpleNamespace(
             get_item=self.get_item, key_of=self.key_of,
-            child_statuses=lambda pid: self.child_statuses(pid) + ["done"],
+            child_statuses=lambda pid: ["done"] if pid == only else self.child_statuses(pid),
             log_event=self.log_event, update_item=self.update_item)
         close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
 
