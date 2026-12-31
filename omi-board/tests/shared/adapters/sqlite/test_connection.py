@@ -1,16 +1,25 @@
 """omi_board.shared.adapters.sqlite.connection: open_board, open_readonly, conventions."""
+import io
+import json
 import os
 import re
 import sqlite3
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr
+from datetime import datetime, timezone
+from unittest import mock
 
-from helpers import PLUGIN, make_root
+from helpers import PLUGIN, SCRIPTS, make_root, run_cli
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, open_readonly
-from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.domain.errors import BoardError, RootError
+
+_UPGRADE_COPY = re.compile(r"^board-before-v(\d+)-\d{8}T\d{6}Z\.db$")
 
 
 class Connection(unittest.TestCase):
@@ -20,6 +29,34 @@ class Connection(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def _old_board(self, name="A", number=1):
+        """A board one version behind, with one row."""
+        root = make_root(tempfile.mkdtemp(dir=self.tmp))
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:-1]):
+            conn = open_board(root)
+        conn.execute("INSERT INTO items(project_id, number, key, kind, title) VALUES (1, ?, ?, 'task', ?)",
+                     (number, "OMI-" + str(number), name))
+        conn.commit()
+        conn.close()
+        return root
+
+    def _copies(self, root):
+        return sorted((root / ".omi/board/backups").glob("board-before-v*.db"))
+
+    def test_pending_reports_an_unfinished_upgrade(self):
+        root = make_root(self.tmp)
+        conn = open_board(root)
+        self.assertFalse(schema.pending(conn))
+        conn.close()
+        root = self._old_board()
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertTrue(schema.pending(raw))
+            schema.migrate(raw)
+            self.assertFalse(schema.pending(raw))
+        finally:
+            raw.close()
 
     def test_creates_db_with_conventions(self):
         # Catches: a table without PK/timestamps or a reference without a real FK.
@@ -131,6 +168,148 @@ class Connection(unittest.TestCase):
                 conn.execute("UPDATE items SET title='x'")
         finally:
             conn.close()
+
+    def test_upgrade_copies_the_old_board_and_notices_once(self):
+        root = self._old_board()
+        target_version = len(schema.MIGRATIONS)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, target_version + 1)))
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT key, title FROM items")], [("OMI-1", "A")])
+            copies = self._copies(root)
+            self.assertEqual(len(copies), 1)
+            copy = copies[0]
+            match = _UPGRADE_COPY.match(copy.name)
+            self.assertIsNotNone(match)
+            self.assertEqual(int(match.group(1)), target_version)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
+            old = sqlite3.connect(copy)
+            try:
+                self.assertEqual([r[0] for r in old.execute("SELECT version FROM schema_version ORDER BY version")],
+                                 list(range(1, target_version)))
+                self.assertEqual([tuple(r) for r in old.execute("SELECT key, title FROM items")], [("OMI-1", "A")])
+            finally:
+                old.close()
+            self.assertEqual(err.getvalue(),
+                             f"omi-board: board upgraded to v{target_version}; the board before it: {copy}\n")
+        finally:
+            conn.close()
+
+    def test_new_board_makes_no_copy_or_notice(self):
+        root = make_root(self.tmp)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            conn = open_board(root)
+        conn.close()
+        self.assertEqual(self._copies(root), [])
+        self.assertEqual(err.getvalue(), "")
+
+    def test_second_open_makes_no_copy_or_notice(self):
+        root = self._old_board()
+        with redirect_stderr(io.StringIO()):
+            open_board(root).close()
+        copies = self._copies(root)
+        self.assertEqual(len(copies), 1)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            open_board(root).close()
+        self.assertEqual(self._copies(root), copies)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_copy_failure_keeps_board_at_old_version(self):
+        root = self._old_board()
+        (root / ".omi/board/backups").write_text("not a folder", encoding="utf-8")
+        with self.assertRaisesRegex(RootError, "backups"):
+            open_board(root)
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS))))
+            self.assertEqual([tuple(r) for r in raw.execute("SELECT key, title FROM items")], [("OMI-1", "A")])
+        finally:
+            raw.close()
+        self.assertEqual(set((root / ".omi/board").iterdir()),
+                         {root / ".omi/board/backups", root / ".omi/board/board.db"})
+
+    def test_copy_failure_leaves_no_partial_file(self):
+        root = self._old_board()
+        target_version = len(schema.MIGRATIONS)
+        real = sqlite3.connect
+
+        def full_disk_copy(path, *args, **kwargs):
+            conn = real(path, *args, **kwargs)
+            if "backups" in str(path):
+                conn.execute("PRAGMA max_page_count=1")
+            return conn
+
+        with mock.patch("omi_board.shared.adapters.sqlite.connection.sqlite3.connect", full_disk_copy):
+            with self.assertRaisesRegex(RootError, "backups"):
+                open_board(root)
+        self.assertEqual(self._copies(root), [])
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, target_version)))
+        finally:
+            raw.close()
+
+    def test_upgrade_copy_name_avoids_collision(self):
+        root = self._old_board()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        taken = root / ".omi/board/backups" / f"board-before-v{len(schema.MIGRATIONS)}-{stamp}.db"
+        taken.parent.mkdir(parents=True)
+        taken.write_text("taken", encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            open_board(root).close()
+        copies = self._copies(root)
+        self.assertEqual(len(copies), 2)
+        self.assertTrue(taken.exists())
+        self.assertTrue(any(c.name.endswith(f"-{stamp}-1.db") for c in copies))
+
+    def test_two_processes_open_an_old_board_at_once(self):
+        root = self._old_board()
+        code = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[2])\n"
+            "from omi_board.shared.adapters.sqlite import schema\n"
+            "from omi_board.shared.adapters.sqlite.connection import open_board\n"
+            "conn = open_board(Path(sys.argv[1]))\n"
+            "n = int(sys.argv[3])\n"
+            "conn.execute(\"INSERT INTO items(project_id, number, key, kind, title) VALUES (1, ?, ?, 'task', ?)\","
+            " (n, f'OMI-{n}', f'T{n}'))\n"
+            "conn.commit()\n"
+            "conn.close()\n"
+        )
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(root), str(SCRIPTS), str(n)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for n in (2, 3)]
+        results = [p.communicate(timeout=30) for p in procs]
+        for proc, (_, err) in zip(procs, results):
+            self.assertEqual(proc.returncode, 0, err)
+        copies = self._copies(root)
+        self.assertIn(len(copies), (1, 2))
+        raw = sqlite3.connect(root / ".omi/board/board.db")
+        try:
+            self.assertEqual([r[0] for r in raw.execute("SELECT version FROM schema_version ORDER BY version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(sorted(raw.execute("SELECT key, title FROM items")),
+                             [("OMI-1", "A"), ("OMI-2", "T2"), ("OMI-3", "T3")])
+        finally:
+            raw.close()
+
+    def test_upgrade_notice_does_not_pollute_json_stdout(self):
+        root = self._old_board()
+        code, out, err = run_cli(root, "list", "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual([(item["key"], item["title"]) for item in data], [("OMI-1", "A")])
+        self.assertIn("board upgraded to", err)
+        self.assertEqual(len(self._copies(root)), 1)
 
 
 if __name__ == "__main__":

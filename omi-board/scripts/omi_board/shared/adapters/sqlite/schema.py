@@ -551,6 +551,12 @@ def _applied(conn) -> set[int]:
     return {r[0] for r in conn.execute("SELECT version FROM schema_version")}
 
 
+def pending(conn) -> bool:
+    """At least one migration is applied and a later one is not."""
+    applied = _applied(conn)
+    return bool(applied) and max(applied) < len(MIGRATIONS)
+
+
 def migrate(conn) -> list[int]:
     """Apply every missing migration, each in its own BEGIN IMMEDIATE transaction; return the versions applied now.
 
