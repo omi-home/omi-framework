@@ -458,10 +458,10 @@ class QualityControlRun(unittest.TestCase):
         # Catches: an earlier error carrying notes, then the final done move failing too and hiding them.
         note = "Docker changed during the run: new container stray"
         self.fake.docker.add_container("db")
-        self.fake.quality_control = self.agent_that(
-            self.throwaway, "| OMI-1.1 | PASS | ran it |  |  |\n| OMI-1.2 | FAIL | ran it | big | a.go |\n")
+        self.fake.quality_control = self.agent_that(self.throwaway)
         ports, sq = self.docker_on()
         real = ports.board.move_stage
+        first = SquadError("board: busy")
 
         def move_stage(key, stage):
             if stage == "done":
@@ -469,11 +469,11 @@ class QualityControlRun(unittest.TestCase):
             return real(key, stage)
 
         with mock.patch.object(ports.board, "move_stage", side_effect=move_stage), \
-                mock.patch("omi_squad.quality.use_cases.quality_control.create_bug",
-                           side_effect=SquadError("board: busy")), \
+                mock.patch.object(ports.reports, "write_report", side_effect=first), \
                 self.assertRaises(SquadError) as ctx:
             run(ports, sq, "sandbox/api")
         self.assertEqual(str(ctx.exception), f"board: done failed; {note}")
+        self.assertIs(ctx.exception.__context__, first)
 
     def test_failing_cleanup_keeps_the_result_and_the_report(self):
         # Catches: Docker dying after the agent losing a paid run, or its leftovers staying unsaid.
