@@ -381,6 +381,7 @@ document.addEventListener("click", (e) => {
     return render();
   }
   if (e.target.closest("#close") || e.target.id === "scrim") return closePanel();
+  const fix = e.target.closest(".link[data-key]"); if (fix) return openPanel(fix.dataset.key);
   if (state.view === "feedback") {
     const ft = e.target.closest("[data-t]");
     if (ft) return setState({ fbs: ft.dataset.t });

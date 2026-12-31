@@ -48,6 +48,10 @@ test("feedbackRows orders by status, blocked, seen, last_seen and number", () =>
     ["FB-2", "FB-1", "FB-3", "FB-4", "FB-8", "FB-6", "FB-7", "FB-5", "FB-9", "FB-10"]);
 });
 
+test("feedbackRows breaks equal sort keys by the higher number", () => {
+  assert.deepEqual(feedbackRows([r("FB-3"), r("FB-12")]).map((x) => x.key), ["FB-12", "FB-3"]);
+});
+
 test("feedbackCounts and feedbackPlugins", () => {
   const reports = [r("FB-1"), r("FB-2", { status: "planned" }), r("FB-3", { status: "done" }),
     r("FB-4", { status: "dismissed" }), r("FB-5", { plugin: "omi-squad" })];

@@ -721,5 +721,5 @@ dialog .err { color: var(--st-blocked); font-size: 12.5px; margin: 0; }
 .fbtabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .fbtabs .n { color: var(--text-faint); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .fbseen { list-style: none; margin: 0; padding: 0; font-size: 13px; } .fbseen li { padding: 3px 0; }
-@media (max-width: 1100px) { .main { grid-template-columns: minmax(0,1fr); } .main .rail { display: none; }
+@media (max-width: 1100px) {
   .fbrow { grid-template-columns: 60px 66px 90px minmax(180px,1fr) 44px 84px; } .fbrow .c-plugin, .fbrow .c-last { display: none; } }

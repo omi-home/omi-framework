@@ -93,10 +93,20 @@ test("feedbackPanelHtml: escapes <script> in the body and moves Occurrences into
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /<h4>Seen 2×<\/h4>/);
-  assert.match(html, /<li><span class="mono">2026-12-27<\/span> <span class="muted">smoke-workspace<\/span><\/li>/);
+  assert.match(html, /<li><span class="mono">2026-12-27<\/span> <span class="muted">smoke-workspace omi-board 0\.1<\/span><\/li>/);
   const md = html.slice(html.indexOf('<div class="md">'), html.indexOf("</div>", html.indexOf('<div class="md">')));
   assert.doesNotMatch(md, /Occurrences|2026-12-27/);
   assert.match(md, /<code>code<\/code>/);
+});
+
+test("feedbackPanelHtml shows the whole occurrence line after the date in Seen", () => {
+  const html = feedbackPanelHtml({
+    ...row("FB-7"),
+    body: "## Occurrences\n\n- 2026-12-31 a project omi-squad 0.25.0\n- 2026-12-31 minibox\n",
+  });
+  assert.match(html, /<h4>Seen 2×<\/h4>/);
+  assert.match(html, /<li><span class="mono">2026-12-31<\/span> <span class="muted">a project omi-squad 0\.25\.0<\/span><\/li>/);
+  assert.match(html, /<li><span class="mono">2026-12-31<\/span> <span class="muted">minibox<\/span><\/li>/);
 });
 
 test("fetchFeedback reads /api/feedback/<key>", async () => {
@@ -133,4 +143,12 @@ test("main wires key 6, the feedback address and the feedback detail route", asy
   assert.match(js, /\[\["fbs", s\.fbs\], \["fbp", s\.fbp\], \["fbk", s\.fbk\], \["fb", s\.fb\]\]/);
   assert.match(js, /fetchFeedback\(key\)/);
   assert.match(js, /feedbackPanelHtml\(d\)/);
+});
+
+test("main opens a Fixed by key as an item before the feedback row opens the report", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../../../../scripts/omi_board/web/main.js", import.meta.url), "utf8");
+  const fix = 'const fix = e.target.closest(".link[data-key]"); if (fix) return openPanel(fix.dataset.key);';
+  assert.ok(js.includes(fix));
+  assert.ok(js.indexOf(fix) < js.indexOf('e.target.closest("[data-feedback]")'));
 });

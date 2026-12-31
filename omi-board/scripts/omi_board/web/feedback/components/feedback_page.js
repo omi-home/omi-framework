@@ -17,7 +17,7 @@ function splitReport(body) {
     const head = /^##\s+(.+?)\s*(?:\n|$)/.exec(block);
     if (head && head[1].toLowerCase() === "occurrences") {
       for (const line of block.slice(head[0].length).split("\n")) {
-        const o = /^-\s+(\d{4}-\d{2}-\d{2})\s+(\S+)/.exec(line.trim());
+        const o = /^-\s+(\d{4}-\d{2}-\d{2})\s+(.+)$/.exec(line.trim());
         if (o) seen.push([o[1], o[2]]);
       }
     } else parts.push(block);

@@ -2,7 +2,7 @@
 
 const STATUS_ORDER = ["new", "planned", "done", "dismissed"];
 const rank = (status) => { const i = STATUS_ORDER.indexOf(status); return i < 0 ? STATUS_ORDER.length : i; };
-const number = (r) => Number(String(r.key).replace(/\D+$/, "")) || 0;
+const number = (r) => Number(String(r.key).replace(/^\D+/, "")) || 0;
 
 export function feedbackRows(reports, { status = "open", plugin = null, kind = null, text = "" } = {}) {
   const q = (text || "").toLowerCase();
