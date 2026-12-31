@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import SCRIPT, make_root, run_cli, run_cli_json
 from omi_board.entry import wiring
@@ -989,6 +990,74 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["deleted"], ["OMI-2"])
         self.assertEqual(err.strip(), "warning: OMI-2 is still Task 1 of plan.md: import-plan will create it again")
+
+    def _plan_cancelled_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        for key in ("OMI-3", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-3", "--reason", "cleaning up")
+        return plan
+
+    def test_delete_warns_when_the_plan_file_is_not_valid_utf8(self):
+        plan = self._plan_cancelled_task()
+        plan.write_bytes(b"\xff\xfe\n### Task 1: Alpha\n")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+
+    def test_delete_backup_sqlite_error_exits_1_and_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        with mock.patch("omi_board.entry.cli.item_commands.backup",
+                                 side_effect=sqlite3.DatabaseError("disk I/O error")):
+            code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("delete could not back up the board: disk I/O error", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_delete_backup_locked_error_exits_3_and_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        with mock.patch("omi_board.entry.cli.item_commands.backup",
+                                 side_effect=sqlite3.OperationalError("database is locked")):
+            code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("omi-board: database busy, retry:", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_delete_warns_nothing_when_the_plan_file_is_gone(self):
+        plan = self._plan_cancelled_task()
+        plan.unlink()
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_delete_warns_nothing_when_the_task_heading_is_only_fenced(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text("```markdown\n### Task 1: Alpha\n```\n", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_delete_warns_when_the_plan_heading_number_is_padded(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text(plan.read_text(encoding="utf-8").replace("### Task 1: Alpha", "### Task 01: Alpha"),
+                        encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+
+    def test_delete_warns_nothing_when_the_plan_cannot_be_parsed(self):
+        plan = self._plan_cancelled_task()
+        plan.write_text("### Task 1: Alpha\n\n**Files:**\n- Weird: a.py\n", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_list_deleted_refuses_other_filters(self):
+        for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
+            code, out, err = run_cli(self.root, "list", "--deleted", f"--{flag}", "x")
+            self.assertEqual((code, out), (1, ""), flag)
+            self.assertIn("--deleted takes no other filter", err)
 
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".

@@ -1,9 +1,9 @@
-import re
+import sqlite3
 import sys
-from pathlib import Path
 
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, read_deleted, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...plans.domain.plan_parser import parse_plan
 from ...shared.adapters.sqlite.backup import backup
 from ...shared.adapters.sqlite.connection import open_board
 from ...shared.adapters.workspace_root import id_prefix
@@ -36,7 +36,7 @@ def _cmd_show(args, conn, root):
     try:
         row = show_item.get_item(p, args.key)
     except BoardError:
-        deleted = p.deleted.get(args.key)
+        deleted = read_deleted.get_deleted(p, args.key)
         if deleted is None:
             raise
         date = deleted["deleted_at"][:10]
@@ -60,7 +60,10 @@ def _cmd_template(args, conn, root):
 def _cmd_list(args, conn, root):
     p = wiring.items_ports(conn, root)
     if getattr(args, "deleted", False):
-        rows = [dict(r) for r in p.deleted.list()]
+        if any(getattr(args, flag, None) is not None
+               for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo")):
+            raise BoardError("--deleted takes no other filter")
+        rows = [dict(r) for r in read_deleted.list_deleted(p)]
         text = ("\n".join(f"{d['key']} deleted {d['deleted_at'][:10]} by {d['actor']}: {d['reason']}"
                           for d in rows) or "(no deleted items)")
         return rows, text
@@ -124,20 +127,13 @@ def _still_in_plan(root, rows):
         plan = row["plan_path"]
         if number <= 0 or not plan:
             continue
-        path = Path(plan)
-        if not path.is_absolute():
-            path = root / path
+        path = root / plan
         try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
+            parsed = parse_plan(path.read_text(encoding="utf-8", errors="replace"), plan)
+        except (OSError, BoardError):
             continue
-        fenced = False
-        for line in text.lstrip("\ufeff").splitlines():
-            if line.lstrip().startswith("```"):
-                fenced = not fenced
-            elif not fenced and line.startswith(f"### Task {number}:"):
-                warnings.append(f"{row['key']} is still Task {number} of {plan}: import-plan will create it again")
-                break
+        if any(task["number"] == number for task in parsed["tasks"]):
+            warnings.append(f"{row['key']} is still Task {number} of {plan}: import-plan will create it again")
     return warnings
 
 
@@ -155,7 +151,9 @@ def _cmd_delete(args, conn, root):
             return {"deleted": keys, "backup": None, "dry_run": True}, f"deleted: {', '.join(keys)}\nbackup: none"
         try:
             path = backup(root).as_posix()
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
+            if isinstance(exc, sqlite3.Error) and ("locked" in str(exc) or "busy" in str(exc)):
+                raise
             raise BoardError(f"delete could not back up the board: {exc}") from exc
         keys = delete_items_case.delete_items(p, args.keys, args.children, args.reason, args.actor)
         _warn(warnings)
