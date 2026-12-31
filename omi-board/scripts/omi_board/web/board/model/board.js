@@ -100,9 +100,10 @@ export function slotWaitKeys(items, nowMs = Date.now()) {
 }
 
 // True when prev and next are the same snapshot but for `generated_at` and the items'
-// `live` signs, and the stopped and slot-waiting keys are the same at `nowMs`: a beat
-// every 30s must not re-render the page (scroll jumps), but a task that turns stopped,
-// resumes, or starts waiting for a slot must. False without prev.
+// `live` signs (except their done/total counts), and the stopped and slot-waiting keys
+// are the same at `nowMs`: a beat every 30s must not re-render the page (scroll jumps),
+// but a task that turns stopped, resumes, starts waiting for a slot, or reports a new
+// criterion count must. False without prev.
 export function onlySignsChanged(prev, next, nowMs = Date.now()) {
   if (!prev || !next) return false;
   const { generated_at: _p, items: _pi, ...prevRest } = prev;
