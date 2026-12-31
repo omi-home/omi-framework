@@ -331,6 +331,20 @@ class SkillLint(unittest.TestCase):
         self.assertIn("adapter/postgres/db/", (SKILLS / "backend/references/go.md").read_text(encoding="utf-8"))
         self.assertIn("named by its", (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8"))
 
+    def test_review_architecture_check_names_each_stacks_layout(self):
+        # Catches: the reviewer applying one stack's flat layout to another, or missing a declared layer table.
+        text = (SKILLS / "review/SKILL.md").read_text(encoding="utf-8")
+        section = " ".join(text.partition("6. **Architecture**")[2].partition("7. **Lean:**")[0].split())
+        for term in ("In a React or Next.js app `use-cases` call `api`, and `components` never do.",
+                     "Python `domain/`, `use_cases/`, `adapters/`, `ports.py`",
+                     "Go `domain/`, `usecase/`, `adapter/<technology>/`",
+                     "React and Next.js `features/<feature>/{model,use-cases,api,components}`",
+                     "layer table in the task packet's Global Constraints",
+                     "A flat path that the task's Files fixed is one `risk` that ends with",
+                     "`outside Files: <path>`: it goes to the board and does not stop the task."):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
     def test_declared_layers_followed_by_backend_go_review_and_setup(self):
         # Catches: an engineer, reviewer or setup telling a by-layer app to use feature folders the table replaces.
         backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")

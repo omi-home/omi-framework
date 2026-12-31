@@ -77,10 +77,16 @@ Modes:
    2. Dependency rule: `domain` imports only `domain` and pure stdlib; `use_cases`
       imports `domain` and ports, never `adapters`/`entry` or any I/O module;
       `adapters` never import `entry`; a feature never imports another feature's
-      `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`).
-   3. No flat feature files: inside a feature, code lives only in `domain/`,
-      `use_cases/`, `adapters/` or `ports.py`. An app with `layers` in `.omi/omi-setting.json` (`skills.apps[]`)
-      is judged by its table in place of rules 2 and 3; rules 1, 4, 5 and 6 stay.
+      `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`). In a React
+      or Next.js app `use-cases` call `api`, and `components` never do.
+   3. No flat feature files: inside a feature, code lives only in its stack's layout:
+      Python `domain/`, `use_cases/`, `adapters/`, `ports.py`; Go `domain/`,
+      `usecase/`, `adapter/<technology>/`; React and Next.js
+      `features/<feature>/{model,use-cases,api,components}`.
+      An app with `layers` in `.omi/omi-setting.json` (`skills.apps[]`) or a layer table
+      in the task packet's Global Constraints is judged by that table in place of rules 2 and 3;
+      rules 1, 4, 5 and 6 stay. A flat path that the task's Files fixed is one `risk` that ends
+      with `outside Files: <path>`: it goes to the board and does not stop the task.
    4. Tests mirror modules one to one, at the mirrored path. A module the task's Files mark (no test: <reason>) is exempt.
    5. No section dividers (`# ---- name`, `// ===== name`, `#region`).
    6. Open/closed, Liskov, interface segregation, dependency inversion: a port has
