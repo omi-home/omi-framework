@@ -27,7 +27,18 @@ class SqliteReports:
             (number, key, kind, plugin, title, body, int(bool(blocked))))
         return key
 
+    def add_fix(self, key, item_key, origin):
+        report = self.require(key)
+        item = self.conn.execute("SELECT id FROM items WHERE key=?", (item_key,)).fetchone()
+        if item is None:
+            raise BoardError(f"unknown item {item_key}")
+        self.conn.execute("INSERT OR IGNORE INTO feedback_fixes(report_id, item_id, origin) VALUES (?,?,?)",
+                          (report["id"], item["id"], origin))
+
     def update(self, key, **fields):
+        if "same_as" in fields:
+            same_as = fields.pop("same_as")
+            fields["same_as_id"] = self.require(same_as)["id"] if same_as is not None else None
         update_row(self.conn, "feedback_reports", self.require(key)["id"], **fields)
 
     def _fixes(self):
