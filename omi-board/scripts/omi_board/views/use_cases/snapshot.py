@@ -1,8 +1,12 @@
 """The board snapshot the web page and its live stream read."""
+import re
 from datetime import datetime, timezone
 
+from ...field_feedback.domain.report_form import sections
 from ..domain.agent_view import EVENT_LIMIT, agent
 from ..ports import Ports
+
+_DAY = re.compile(r"^-\s+(\d{4}-\d{2}-\d{2})\b", re.M)
 
 
 def _before_wait(events, idx):
@@ -78,6 +82,21 @@ def _unhandled_findings(p: Ports) -> list[dict]:
             for f in p.findings.list_findings() if f["status"] in ("open", "planned")]
 
 
+def _last_seen(r: dict) -> str:
+    span = next(((start, end) for heading, start, end in reversed(sections(r["body"]))
+                 if heading.lower() == "occurrences"), None)
+    if span is not None:
+        dates = _DAY.findall(r["body"][span[0]:span[1]])
+        if dates:
+            return max(dates)
+    return r["created_at"][:10]
+
+
+def _feedback_rows(p: Ports) -> list[dict]:
+    return [{k: v for k, v in r.items() if k != "body"} | {"last_seen": _last_seen(r)}
+            for r in p.feedback.list_reports()]
+
+
 def snapshot(p: Ports) -> dict:
     stage_events = p.views.stage_events()
     signs = p.coordination.live_signs()
@@ -93,6 +112,7 @@ def snapshot(p: Ports) -> dict:
         "locks": p.coordination.locks(),
         "queue": queue,
         "findings": _unhandled_findings(p),
+        "feedback": _feedback_rows(p),
         "documents": p.documents.list_docs(),
         "events": p.views.recent_events(EVENT_LIMIT),
         "totals": {**p.runs.totals(None), "today_cost_usd": round(today, 6)},

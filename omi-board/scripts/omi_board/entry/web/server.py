@@ -110,6 +110,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/item/"):
                 key = path.removeprefix("/api/item/")
                 self._json(200, self._read(lambda conn: item_detail_case(wiring.views_ports(conn), key)))
+            elif path.startswith("/api/feedback/"):
+                key = path.removeprefix("/api/feedback/")
+                self._json(200, self._read(lambda conn: wiring.views_ports(conn).feedback.show(key)))
             elif path == "/api/doc":
                 self._json(200, self._read(self._doc))
             elif path == "/api/doc-diff":

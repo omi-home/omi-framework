@@ -22,6 +22,7 @@ from ..documents.use_cases.show_docs import list_docs as list_docs_case
 from ..documents.use_cases.sync import sync as sync_documents
 from ..field_feedback.adapters.sqlite_reports import SqliteReports
 from ..field_feedback.ports import Ports as FieldFeedbackPorts
+from ..field_feedback.use_cases.handle_report import list_reports as list_reports_case, show as show_case
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
@@ -428,8 +429,20 @@ class _ViewsMilestones:
         return list_milestones_case(milestones_ports(self.conn))
 
 
+class _ViewsFeedback:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def list_reports(self, *, status=None, plugin=None):
+        return list_reports_case(field_feedback_ports(self.conn), status=status, plugin=plugin)
+
+    def show(self, key):
+        return show_case(field_feedback_ports(self.conn), key)
+
+
 def views_ports(conn: sqlite3.Connection, root: Path | None = None) -> ViewsPorts:
     """The web's reads."""
     return ViewsPorts(views=SqliteViews(conn), items=_ViewsItems(conn), runs=_ViewsRuns(conn),
-                      findings=_ViewsFindings(conn), coordination=_ViewsCoordination(conn),
+                      findings=_ViewsFindings(conn), feedback=_ViewsFeedback(conn),
+                      coordination=_ViewsCoordination(conn),
                       documents=_ViewsDocuments(conn, root), milestones=_ViewsMilestones(conn))

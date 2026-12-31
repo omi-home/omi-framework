@@ -18,6 +18,11 @@ class Findings(Protocol):
     def list_findings(self, *, status=None, repo=None, file=None, item=None) -> list[dict]: ...
 
 
+class Feedback(Protocol):
+    def list_reports(self, *, status=None, plugin=None) -> list[dict]: ...
+    def show(self, key: str) -> dict: ...
+
+
 class Coordination(Protocol):
     def locks(self) -> list[dict]: ...
     def queue_list(self) -> list[dict]: ...
@@ -48,6 +53,7 @@ class Ports:
     items: Items
     runs: Runs
     findings: Findings
+    feedback: Feedback
     coordination: Coordination
     documents: Documents
     milestones: Milestones
