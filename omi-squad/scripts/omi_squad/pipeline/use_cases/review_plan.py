@@ -25,11 +25,11 @@ def _count_findings(p: Ports, key: str) -> int:
 
 
 def _suite(p: Ports, sq: Squad, repo: str, key: str) -> tuple[bool, str]:
-    if p.repos is not None and has_related(p, sq, repo):
+    if has_related(p, sq, repo):
         sha = p.git.run(hub_path(sq, repo), "rev-parse", f"refs/heads/{sq.base_branch}")
         state = p.state.load(suite_key(repo))
-        if state.get("sha") == sha:
-            return bool(state.get("ok")), state.get("text") or "the last full suite failed"
+        if state.get("sha") == sha and state.get("ok"):
+            return True, ""
     return p.release_suite.full_suite(sq, repo, owner=key)
 
 
@@ -42,10 +42,10 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     start = p.state.load(key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")
-    p.containers.remove_group(key)   # a stale group of an earlier interrupted review-plan goes first
-    p.runs.remove(key, "review.md")
     try:
         try:
+            p.containers.remove_group(key)   # a stale group of an earlier interrupted review-plan goes first
+            p.runs.remove(key, "review.md")
             plan = p.runs.read_workspace(plan_rel)   # the plan lives in the workspace
             if plan is None:
                 raise SquadError(f"{plan_rel}: no such plan file")

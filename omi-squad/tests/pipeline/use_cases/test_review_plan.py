@@ -141,6 +141,21 @@ class PlanReview(PipelineBase):
         self.assertNotIn("release", [c.args[0] for c in rm.call_args_list])
         self.assertIsNone(self.board.show("OMI-1")["plan_review"])
 
+    def test_review_plan_stale_group_error_records_none(self):
+        # Catches: the first remove_group raising before the inner try, leaving the plan review running.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("plan-review", "OMI-1", "running")
+        calls = []
+
+        def remove_group(key):
+            calls.append(key)
+            if len(calls) == 1:
+                raise InfraError("docker down")
+
+        with self.assertRaisesRegex(InfraError, "docker down"):
+            review_plan(self.ports(remove_group=mock.Mock(side_effect=remove_group)), self.sq, "docs/plans/p.md")
+        self.assertIsNone(self.board.show("OMI-1")["plan_review"])
+
     def test_review_plan_runs_reviewer_after_passing_suite(self):
         run(self.ports(), self.sq, ["OMI-2"])
         self.fake.reviewer = self.fake.reviewer_writes("No findings.")
@@ -219,9 +234,11 @@ class PlanCopyInMemory(unittest.TestCase):
         # Catches: the reviewer seeing an old review.md, or no copy of the plan in runs/<KEY>/plan.md.
         runs = FakeFiles(runs={"OMI-1": {"review.md": "old\n"}}, workspace={"docs/plans/p.md": "# Plan\n"})
         p = pipeline_fake_ports(board=PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}), runs=runs,
+                                repos=FakeRepos("sandbox/api"),
                                 containers=SimpleNamespace(remove_group=lambda owner: None),
                                 release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
-        stop = review_plan(p, SimpleNamespace(base_branch="develop", constraints=None), "docs/plans/p.md")
+        stop = review_plan(p, SimpleNamespace(base_branch="develop", constraints=None, apps=[]),
+                           "docs/plans/p.md")
         self.assertEqual((stop.kind, stop.detail), ("suite_fail", "OMI-1: full suite fails on develop:\nred"))
         self.assertEqual(runs.read("OMI-1", "plan.md"), "# Plan\n")
         self.assertIsNone(runs.read("OMI-1", "review.md"))
@@ -233,10 +250,11 @@ class PlanCopyInMemory(unittest.TestCase):
         # Catches: a missing plan file silently reviewed (or a partial plan.md written before the check).
         runs = FakeFiles(runs={"OMI-1": {}}, workspace={})
         p = pipeline_fake_ports(board=PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}), runs=runs,
+                                repos=FakeRepos("sandbox/api"),
                                 containers=SimpleNamespace(remove_group=lambda owner: None),
                                 release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
         with self.assertRaises(SquadError) as raised:
-            review_plan(p, SimpleNamespace(base_branch="develop", constraints=None), "docs/plans/p.md")
+            review_plan(p, SimpleNamespace(base_branch="develop", constraints=None, apps=[]), "docs/plans/p.md")
         self.assertIn("no such plan file", str(raised.exception))
         self.assertIsNone(runs.read("OMI-1", "plan.md"))
 
@@ -281,16 +299,16 @@ class ReuseStoredSuite(unittest.TestCase):
         self.assertEqual(board.calls, [("plan-review", "OMI-1", "running"), ("plan-review", "OMI-1", "clean")])
         self.assertEqual(len(agents.runs_called), 1)
 
-    def test_stored_red_suite_for_develop_is_reused(self):
-        # Catches: review-plan running the suite again when the last idle run stored a red result for develop.
-        suite, runs = mock.Mock(return_value=(True, "pytest -q: ok")), self._runs()
+    def test_stored_red_suite_for_develop_runs_the_suite(self):
+        # Catches: reusing a stored red result (which keeps no failure text) instead of running the suite.
+        suite, runs = mock.Mock(return_value=(False, "pytest -q: FAIL exit 1")), self._runs()
         agents = ReviewAgents(runs, review="No findings.")
-        state = {"suite-sandbox--api": {"sha": "sha1", "ok": False, "text": "pytest -q: FAIL exit 1", "green": None}}
+        state = {"suite-sandbox--api": {"sha": "sha1", "ok": False, "green": None}}
         p, board = self._ports(state, suite, agents, runs)
         stop = review_plan(p, related_sq(), "docs/plans/p.md")
         self.assertEqual((stop.key, stop.kind, stop.detail),
                          ("OMI-1", "suite_fail", "OMI-1: full suite fails on develop:\npytest -q: FAIL exit 1"))
-        suite.assert_not_called()
+        suite.assert_called_once()
         self.assertEqual(board.calls, [("plan-review", "OMI-1", "none")])
         self.assertEqual(agents.runs_called, [])
 

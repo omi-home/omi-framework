@@ -476,11 +476,11 @@ class FakeTrees:
 
 def pipeline_fake_ports(board=None, containers=None, jobs=None, state=None, harnesses=None,
                         merge_lock=None, runs=None, files=None, agents=None, release_suite=None,
-                        warnings=None) -> PipelinePorts:
+                        warnings=None, repos=None) -> PipelinePorts:
     """A pipeline Ports bundle of fakes; ports a test does not reach are None, so a call to one fails loudly.
     `runs` is an in-memory run folder (FakeFiles) unless given."""
     return PipelinePorts(board=board or FakeBoard(), containers=containers or FakeContainers(),
-                         jobs=jobs or FakeJobs(), state=state or FakeState(), agents=agents, repos=None,
+                         jobs=jobs or FakeJobs(), state=state or FakeState(), agents=agents, repos=repos,
                          release_suite=release_suite, git=None, plan=None, harnesses=harnesses or FakeHarnesses(),
                          images=None, files=files, runs=runs if runs is not None else FakeFiles(),
                          merge_lock=merge_lock or FakeMergeLock(), parallel=None,
