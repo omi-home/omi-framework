@@ -30,11 +30,14 @@ export const STEP_ICON = {
 export const KIND_TAG = { epic: "Epic", feature: "FR", nfr: "NFR", change: "CR", task: "Task", bug: "Bug", chore: "Chore" };
 
 export const isLeaf = (x) => TASK_KINDS.includes(x.kind);
-export const STATUS_LABEL = { todo: "Todo", in_progress: "In progress", in_review: "In review", done: "Done", blocked: "Blocked", cancelled: "Cancelled" };
-export const STATUS_VAR = { todo: "todo", in_progress: "progress", in_review: "review", done: "done", blocked: "blocked", cancelled: "cancelled" };
+export const STATUS_LABEL = { todo: "Todo", ready: "Ready", waiting: "Waiting", in_progress: "In progress", in_review: "In review", in_qc: "In QC", done: "Done", blocked: "Blocked", cancelled: "Cancelled" };
+export const STATUS_VAR = { todo: "todo", ready: "ready", waiting: "dep", in_progress: "progress", in_review: "review", in_qc: "qc", done: "done", blocked: "blocked", cancelled: "cancelled" };
 export const STAGE_STATUS = { ready: "todo", running: "in_progress", fixing: "in_progress", gate: "in_review", review: "in_review", merging: "in_review", done: "done" };
 export const STEP_COLOR = { running: "var(--st-progress)", gate: "var(--accent)", review: "var(--st-review)", merging: "var(--st-done)" };
 
+export const shownStatus = (item) => item.status === "todo"
+  ? ((item.waits_for || []).length ? "waiting" : "ready")
+  : item.status;
 
 export const DOC_STATUS = ["draft", "approved", "superseded"];
 export const DOC_KIND = ["spec", "plan", "design"];
