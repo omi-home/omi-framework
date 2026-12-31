@@ -2,6 +2,7 @@
 from fnmatch import fnmatchcase
 
 from ...shared.domain.violation import Violation
+from ...shared.domain.migrations_home import in_migrations_home
 from ...shared.domain.stacks import NEXT_APP, NEXT_FILES, TEST_DIRS
 
 
@@ -10,7 +11,7 @@ def in_migrations(rel: str, glob: str | None) -> bool:
 
 
 def _layout(app, rules, rel: str) -> Violation | None:
-    if rel.split("/", 1)[0] in TEST_DIRS:
+    if rel.split("/", 1)[0] in TEST_DIRS or in_migrations_home(app, rel):
         return None
     if rel.endswith(".go") and app.layers is not None:
         folder = rel.split("/")[:-1]

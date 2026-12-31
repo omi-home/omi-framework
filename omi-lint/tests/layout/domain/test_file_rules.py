@@ -37,6 +37,19 @@ class FileRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "contractsx/a.go", set())],
                          [("layout", "api/contractsx/a.go")])
 
+    def test_go_package_above_migrations_is_in_the_layout(self):
+        # Catches: a Go package in the first folder of a Go app's migrations path reported as `layout`.
+        app = App(path="api", stack="go", database="postgres",
+                  migrations="database/scripts/migrations")
+        self.assertEqual(path_violations(app, STACKS["go"], "database/embed.go", set()), [])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "database/sub/x.go", set())],
+                         [("layout", "api/database/sub/x.go")])
+        self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["go"], "other/x.go", set())],
+                         [("layout", "api/other/x.go")])
+        plain = App(path="api", stack="go", migrations="database/scripts/migrations")
+        self.assertEqual([(v.rule, v.path) for v in path_violations(plain, STACKS["go"], "database/embed.go", set())],
+                         [("layout", "api/database/embed.go")])
+
     def test_nextjs_proxy_is_an_entry(self):
         app = App(path="web", stack="nextjs")
         for rel in ("proxy.ts", "src/proxy.ts", "proxy.js", "middleware.ts"):

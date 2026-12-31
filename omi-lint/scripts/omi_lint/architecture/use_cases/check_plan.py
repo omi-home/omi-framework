@@ -8,6 +8,7 @@ repo-relative: `repo` prefixes them before apps are matched. The
 """
 
 from omi_lint.shared.domain.config import App
+from omi_lint.shared.domain.migrations_home import in_migrations_home
 from omi_lint.shared.domain.plan_creates import parse_creates
 from omi_lint.shared.ports import FileSource
 from ..domain import mirror
@@ -160,6 +161,8 @@ def check_plan(cfg, plan_text: str, files: FileSource, repo: str | None = None,
         if (stack_app is not None and not proj.endswith(".py")
                 and (app is None or app not in cfg.apps or len(stack_app.path) > len(app.path))):
             rel = _app_rel(stack_app, proj)
+            if in_migrations_home(stack_app, rel):
+                continue
             repo_dir = repo.rstrip("/") if repo else ""
             app_in_repo = stack_app.path.removeprefix(repo_dir).strip("/") if repo_dir else stack_app.path
             found = path_finding(stack_app.stack, rel,

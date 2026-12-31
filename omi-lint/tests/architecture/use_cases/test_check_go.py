@@ -64,9 +64,10 @@ def by_layer(mod=MOD):
     }
 
 
-def run(app_path, files):
+def run(app_path, files, extra=None):
     tmp = tempfile.mkdtemp()
-    root = make_project(tmp, {"apps": [{"path": app_path, "stack": "go"}], "architecture": True},
+    app = {"path": app_path, "stack": "go", **(extra or {})}
+    root = make_project(tmp, {"apps": [app], "architecture": True},
                         {f"{app_path}/.keep": ""} if app_path != "." else {})
     cfg = load_config(root)
     base = "" if app_path == "." else app_path + "/"
@@ -112,8 +113,8 @@ def run_at(app_path, gomod_at, files, extra=None, gomod_text=None):
 
 
 class CheckGo(unittest.TestCase):
-    def both(self, files):
-        a, b = run(".", files), run("api", files)
+    def both(self, files, extra=None):
+        a, b = run(".", files, extra), run("api", files, extra)
         self.assertEqual(a and [(v.rule, v.path, v.line, v.problem, v.fix) for v in a],
                          b and [(v.rule, v.path[4:], v.line, v.problem, v.fix) for v in b])
         return a
@@ -211,6 +212,24 @@ class CheckGo(unittest.TestCase):
         self.assertEqual((v.rule, v.path), ("mirror", "internal/a/domain/internal_test.go"))
         self.assertIn("expected internal/a/domain/internal.go)", v.problem)
         self.assertNotIn(" or ", v.problem)
+
+    def test_migrations_home_test_without_source(self):
+        # Catches: a Go test in the folder above its migrations refused as `mirror`.
+        db = {"database": "postgres", "migrations": "database/scripts/migrations"}
+        files = clean("")
+        files["database/database_test.go"] = "package database\n"
+        self.assertEqual(self.both(files, db), [])
+        files["other/x_test.go"] = "package other\n"
+        (v,) = self.both(files, db)
+        self.assertEqual((v.rule, v.path), ("mirror", "other/x_test.go"))
+
+    def test_migrations_home_keeps_other_rules(self):
+        # Catches: skipping the whole file in the migrations home, not only the mirror rule.
+        db = {"database": "postgres", "migrations": "database/scripts/migrations"}
+        files = clean("")
+        files["database/embed.go"] = "package database\n// ------ part two\n"
+        (v,) = self.both(files, db)
+        self.assertEqual((v.rule, v.path), ("sections", "database/embed.go"))
 
     def test_section_divider(self):
         files = clean("")

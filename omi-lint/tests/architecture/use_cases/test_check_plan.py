@@ -496,6 +496,17 @@ class CheckPlanStacks(unittest.TestCase):
         found = stack_findings(p, self.GO, {"internal/orders/usecase/create_order.go": "package usecase\n"})
         self.assertEqual(found, [])
 
+    def test_go_migrations_home_test_without_source(self):
+        # Catches: a planned Go test in the folder above its migrations refused as `mirror`.
+        apps = [{"path": ".", "stack": "go", "database": "postgres",
+                 "migrations": "database/scripts/migrations"}]
+        self.assertEqual(stack_findings(plan("- Create: `database/database_test.go`"), apps), [])
+        found = stack_findings(plan(
+            "- Create: `database/database_test.go`",
+            "- Create: `other/x_test.go`"), apps)
+        self.assertEqual([(f[1], f[2].rsplit(": ", 1)[1]) for f in found],
+                         [("other/x_test.go", "mirror")])
+
     def test_app_in_repo(self):
         apps = [{"path": "omi/api", "stack": "go"}]
         found = stack_findings(plan("- Create: `api/internal/orders/service.go`"), apps,

@@ -389,6 +389,14 @@ class SkillLint(unittest.TestCase):
         self.assertIn("`contracts` for the event types other services import", row)
         self.assertIn('"contracts": []', row)
 
+    def test_config_documents_go_package_above_migrations(self):
+        # Catches: config.md still refusing a Go package in the folder above its migrations.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].migrations` |"))
+        self.assertIn("a Go app with a `database`", row)
+        self.assertIn("a Go package may sit in the first folder of the path", row)
+        self.assertIn("`database/embed.go` for `database/scripts/migrations`", row)
+
     def test_config_doc_lists_all_stacks(self):
         # Catches: the setup reference drifting from the stacks omi-check supports.
         import helpers  # noqa: F401  (puts scripts/ on sys.path)
