@@ -196,7 +196,7 @@ def _silent(events: list[dict]) -> bool:
 
 
 def _silent_error(last: dict) -> str:
-    """The error text of a silent run; `last` is its last event, whose `timestamp` is in milliseconds."""
+    """The error text of a silent run; `last` is its last event that is no `error`, whose `timestamp` is in milliseconds."""
     text = "opencode run did not finish: the model's stream went silent in an unfinished step"
     stamp = last.get("timestamp")
     if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
