@@ -886,6 +886,110 @@ class Items(unittest.TestCase):
         self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
         self.assertIsNone(run_cli_json(self.root, "show", "OMI-2")["parent"])
 
+    def test_delete_removes_a_cancelled_item_and_printed_backup_keeps_it(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "not needed")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""), err)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "deleted: OMI-1")
+        self.assertTrue(lines[1].startswith("backup: "))
+        path = Path(lines[1].split("backup: ", 1)[1])
+        self.assertTrue(path.is_file())
+        conn = sqlite3.connect(path)
+        try:
+            self.assertEqual(conn.execute("SELECT key, status FROM items").fetchall(), [("OMI-1", "cancelled")])
+        finally:
+            conn.close()
+        self.assertEqual(run_cli_json(self.root, "list"), [])
+        code, out, err = run_cli(self.root, "show", "OMI-1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out.splitlines()[0], r"^OMI-1 deleted \d{4}-\d{2}-\d{2} by main: cleaning up$")
+
+    def test_delete_dry_run_lists_the_same_keys_and_changes_nothing(self):
+        run_cli(self.root, "add", "task", "A")
+        run_cli(self.root, "add", "task", "B")
+        for key in ("OMI-1", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "OMI-2", "--reason", "cleaning up", "--dry-run", "--json")
+        self.assertEqual((code, err), (0, ""), err)
+        self.assertEqual(json.loads(out), {"deleted": ["OMI-1", "OMI-2"], "backup": None, "dry_run": True})
+        self.assertEqual([i["key"] for i in run_cli_json(self.root, "list")], ["OMI-1", "OMI-2"])
+        self.assertEqual(run_cli_json(self.root, "list", "--deleted"), [])
+        backups = self.root / ".omi/board/backups"
+        self.assertFalse(backups.exists() and any(backups.iterdir()))
+
+    def test_delete_refused_writes_no_backup(self):
+        run_cli(self.root, "add", "task", "T")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("OMI-1 is todo: only cancelled items are deleted", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "todo")
+        self.assertFalse((self.root / ".omi/board/backups").exists())
+
+    def test_delete_with_blank_reason_writes_no_backup(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "  ")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("delete needs a reason", err)
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+        self.assertFalse((self.root / ".omi/board/backups").exists())
+
+    def test_delete_with_failing_backup_deletes_nothing(self):
+        run_cli(self.root, "add", "task", "T")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        (self.root / ".omi/board/backups").write_text("not a folder", encoding="utf-8")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, out), (1, ""))
+        self.assertTrue(err.strip())
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "cancelled")
+
+    def test_show_and_edit_a_deleted_key(self):
+        run_cli(self.root, "add", "bug", "Bad crash")
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "duplicate")
+        run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up", "--actor", "eng-1")
+        code, out, err = run_cli(self.root, "show", "OMI-1")
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertRegex(lines[0], r"^OMI-1 deleted \d{4}-\d{2}-\d{2} by eng-1: cleaning up$")
+        self.assertIn("bug", lines[1])
+        self.assertIn("Bad crash", lines[2])
+        data = run_cli_json(self.root, "show", "OMI-1")
+        self.assertEqual(set(data), {"key", "deleted"})
+        self.assertEqual((data["key"], data["deleted"]["reason"], data["deleted"]["actor"],
+                          data["deleted"]["kind"], data["deleted"]["title"]),
+                         ("OMI-1", "cleaning up", "eng-1", "bug", "Bad crash"))
+        code, out, err = run_cli(self.root, "edit", "OMI-1", "--title", "New")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("unknown item OMI-1 (deleted ", err)
+
+    def test_list_deleted_is_newest_first(self):
+        run_cli(self.root, "add", "task", "First")
+        run_cli(self.root, "add", "task", "Second")
+        for key in ("OMI-1", "OMI-2"):
+            run_cli(self.root, "move", key, "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-1", "--reason", "first")
+        run_cli(self.root, "delete", "OMI-2", "--reason", "second")
+        data = run_cli_json(self.root, "list", "--deleted")
+        self.assertEqual([(d["key"], d["reason"]) for d in data], [("OMI-2", "second"), ("OMI-1", "first")])
+        code, out, err = run_cli(self.root, "list", "--deleted")
+        self.assertEqual((code, err), (0, ""))
+        self.assertLess(out.index("OMI-2"), out.index("OMI-1"))
+
+    def test_delete_warns_when_the_plan_still_has_the_task(self):
+        plan = self.root / "plan.md"
+        shutil.copy(FIXTURE, plan)
+        run_cli(self.root, "import-plan", str(plan), "--repo", "sandbox/api")
+        run_cli(self.root, "move", "OMI-3", "--status", "cancelled", "--reason", "dropped")
+        run_cli(self.root, "delete", "OMI-3", "--reason", "cleaning up")
+        run_cli(self.root, "move", "OMI-2", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["deleted"], ["OMI-2"])
+        self.assertEqual(err.strip(), "warning: OMI-2 is still Task 1 of plan.md: import-plan will create it again")
+
     def test_concurrent_adds(self):                     # Review Focus 1
         # Catches: two background dispatches getting the same number or "database is locked".
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), "--root", str(self.root), "add", "task", f"t{i}", "--json"],

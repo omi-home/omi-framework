@@ -39,7 +39,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
 - **The user wants to watch the board:** tell them to run `<omi-board> web` in their own terminal
   (read-only live page in the browser; it serves until Ctrl+C).
 - **What is going on:** `<omi-board> list` (filters `--status` — `ready`, `waiting`, or `todo` for both — `--stage`, `--kind`, `--assignee`, `--milestone`, `--label`, `--repo`), `<omi-board> show OMI-12` (adds
-  `waiting for: OMI-1`; an `in_review` parent says `plan review to come`, `plan review running`, `plan review: 2 open findings` or `waits for quality control`), `<omi-board> history OMI-12`. A `todo` item prints `ready` or `waiting`, never `todo`.
+  `waiting for: OMI-1`; an `in_review` parent says `plan review to come`, `plan review running`, `plan review: 2 open findings` or `waits for quality control`; a deleted key says `deleted <date> by <actor>: <reason>`), `<omi-board> history OMI-12`, `<omi-board> list --deleted`. A `todo` item prints `ready` or `waiting`, never `todo`.
 - **Types:** `epic` (Epic: groups features), `feature` (FR), `nfr` (NFR: a measurable
   non-functional requirement), `change` (CR: a change to an agreed requirement), `task`, `bug`,
   `chore`. An epic has no parent and holds only FR/NFR/CR (`--parent OMI-3`); tasks, bugs and
@@ -50,7 +50,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   section is refused; `add` with no body stores the empty template. Priority `p0`–`p3`.
 - **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
   or `--stage done` (`ready`/`waiting` refused: the board works them out, use `todo`); cancel with `--status cancelled --reason "<why>"` (refused with open children: add `--children` to cancel them too); `<omi-board> move OMI-12 OMI-13 --parent OMI-3`
-  (`--parent none` detaches, all or nothing, a plan's task cannot move); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`.
+  (`--parent none` detaches, all or nothing, a plan's task cannot move); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`; `<omi-board> delete OMI-12 --reason "<why>" [--children] [--dry-run]` (only `cancelled` items, backs the board up first and prints the path; warns when a plan still has the task).
 - **Group into a release:** `<omi-board> milestone add v0.2.0 --due 2026-12-31`, then
   `<omi-board> edit OMI-12 --milestone v0.2.0`; `<omi-board> milestone list` shows open/done counts.
 - **Relations:** `<omi-board> depend OMI-14 OMI-12` (cycles are refused), `<omi-board> label OMI-12 api`, `<omi-board> link OMI-12 pr <url>`.

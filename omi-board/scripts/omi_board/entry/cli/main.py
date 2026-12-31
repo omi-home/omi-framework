@@ -15,7 +15,7 @@ from . import (account_commands, board_commands, coordination_commands, doc_comm
                field_feedback_commands, finding_commands, item_commands, plan_commands, profile_commands,
                run_commands, settings_commands)
 from .board_commands import _cmd_backup
-from .item_commands import _cmd_template
+from .item_commands import _cmd_delete, _cmd_template
 from .plan_commands import _cmd_files_check
 
 
@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, root: Path):
-    if args.run in (_cmd_backup, _cmd_template, _cmd_files_check):   # backup opens its own connection; template and files-check need no board
+    if args.run in (_cmd_backup, _cmd_delete, _cmd_template, _cmd_files_check):   # backup and delete open their own connection; template and files-check need no board
         return args.run(args, None, root)
     conn = open_board(root)
     try:

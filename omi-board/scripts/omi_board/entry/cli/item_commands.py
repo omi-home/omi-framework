@@ -1,7 +1,11 @@
+import re
 import sys
+from pathlib import Path
 
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...shared.adapters.sqlite.backup import backup
+from ...shared.adapters.sqlite.connection import open_board
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
 from .. import wiring
@@ -29,7 +33,16 @@ def _cmd_add(args, conn, root):
 
 def _cmd_show(args, conn, root):
     p = wiring.items_ports(conn, root)
-    row = show_item.get_item(p, args.key)
+    try:
+        row = show_item.get_item(p, args.key)
+    except BoardError:
+        deleted = p.deleted.get(args.key)
+        if deleted is None:
+            raise
+        date = deleted["deleted_at"][:10]
+        text = (f"{deleted['key']} deleted {date} by {deleted['actor']}: {deleted['reason']}\n"
+                f"kind: {deleted['kind']}\ntitle: {deleted['title']}")
+        return {"key": deleted["key"], "deleted": dict(deleted)}, text
     data = show_item.item_dict(p, row, full=True)
     data["feedback"] = wiring.field_feedback_ports(conn).reports.former_of(row["id"])
     text = _show_text({**{k: v for k, v in data.items() if k != "feedback"},
@@ -45,8 +58,13 @@ def _cmd_template(args, conn, root):
 
 
 def _cmd_list(args, conn, root):
-    catalog.check_value("status", args.status, _LIST_STATUSES)
     p = wiring.items_ports(conn, root)
+    if getattr(args, "deleted", False):
+        rows = [dict(r) for r in p.deleted.list()]
+        text = ("\n".join(f"{d['key']} deleted {d['deleted_at'][:10]} by {d['actor']}: {d['reason']}"
+                          for d in rows) or "(no deleted items)")
+        return rows, text
+    catalog.check_value("status", args.status, _LIST_STATUSES)
     stored = "todo" if args.status in ("ready", "waiting") else args.status
     rows = list_items_case.list_items(p, status=stored, stage=args.stage, kind=args.kind, assignee=args.assignee, milestone=args.milestone, label=args.label, repo=args.repo)
     waits = show_item.waits_for(p)
@@ -97,6 +115,53 @@ def _cmd_move(args, conn, root):
     if args.status == "cancelled":
         cancel_tree_case.check_tree(p, args.keys[0], args.reason, False)
     return _changed(args.keys[0], set_fields.set_fields(p, args.keys[0], args.actor, reason=args.reason, **fields))
+
+
+def _still_in_plan(root, rows):
+    warnings = []
+    for row in rows:
+        number = row["plan_task_number"] or 0
+        plan = row["plan_path"]
+        if number <= 0 or not plan:
+            continue
+        path = Path(plan)
+        if not path.is_absolute():
+            path = root / path
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        fenced = False
+        for line in text.lstrip("\ufeff").splitlines():
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            elif not fenced and line.startswith(f"### Task {number}:"):
+                warnings.append(f"{row['key']} is still Task {number} of {plan}: import-plan will create it again")
+                break
+    return warnings
+
+
+def _cmd_delete(args, conn, root):
+    if not (args.reason and args.reason.strip()):
+        raise BoardError("delete needs a reason (--reason <text>)")
+    conn = open_board(root)
+    try:
+        p = wiring.items_ports(conn, root)
+        ordered = delete_items_case.check_delete(p, args.keys, args.children)
+        warnings = _still_in_plan(root, ordered)
+        if args.dry_run:
+            _warn(warnings)
+            keys = [r["key"] for r in ordered]
+            return {"deleted": keys, "backup": None, "dry_run": True}, f"deleted: {', '.join(keys)}\nbackup: none"
+        try:
+            path = backup(root).as_posix()
+        except OSError as exc:
+            raise BoardError(f"delete could not back up the board: {exc}") from exc
+        keys = delete_items_case.delete_items(p, args.keys, args.children, args.reason, args.actor)
+        _warn(warnings)
+        return {"deleted": keys, "backup": path, "dry_run": False}, f"deleted: {', '.join(keys)}\nbackup: {path}"
+    finally:
+        conn.close()
 
 
 def _cmd_plan_review(args, conn, root):
@@ -165,6 +230,7 @@ def register(sub, common, command):
     p = command("list", _cmd_list, "list items")
     for flag in ("status", "stage", "kind", "assignee", "milestone", "label", "repo"):
         p.add_argument(f"--{flag}")
+    p.add_argument("--deleted", action="store_true", help="list deleted items, newest first")
 
     p = command("edit", _cmd_edit, "change item fields ('none' clears risk, level, repo, parent, milestone)")
     p.add_argument("key")
@@ -180,6 +246,12 @@ def register(sub, common, command):
     group.add_argument("--status"); group.add_argument("--stage")
     p.add_argument("--reason", help="required with --status cancelled")
     p.add_argument("--children", action="store_true", help="with --status cancelled, cancel open children too")
+
+    p = command("delete", _cmd_delete, "delete cancelled items, after backing up the board")
+    p.add_argument("keys", nargs="+")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--children", action="store_true", help="delete cancelled children too")
+    p.add_argument("--dry-run", action="store_true", help="list what would go and change nothing")
 
     p = command("plan-review", _cmd_plan_review, "record a parent's plan review")
     p.add_argument("key"); p.add_argument("state"); p.add_argument("--findings", type=int)

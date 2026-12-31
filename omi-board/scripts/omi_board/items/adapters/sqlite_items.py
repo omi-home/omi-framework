@@ -34,6 +34,9 @@ class SqliteItems:
     def get_item(self, key):
         row = self.conn.execute("SELECT * FROM items WHERE key=?", (key,)).fetchone()
         if row is None:
+            deleted = self.conn.execute("SELECT deleted_at FROM deleted_items WHERE key=?", (key,)).fetchone()
+            if deleted is not None:
+                raise BoardError(f"unknown item {key} (deleted {deleted[0][:10]})")
             raise BoardError(f"unknown item {key}")
         return row
 

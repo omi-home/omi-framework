@@ -177,3 +177,18 @@ def test_next_number_stays_above_the_deleted_items(board):
         assert repo.next_number() == 3
         assert add_item(p, "OMI", "task", "C") == "OMI-3"
     assert [r["key"] for r in repo.list_items()] == ["OMI-1", "OMI-3"]
+
+
+def test_get_item_names_the_date_of_a_deleted_key(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "A")
+        set_fields(p, "OMI-1", "main", status="cancelled", reason="dropped")
+    assert delete_items(p, ["OMI-1"], False, "dropped", "main") == ["OMI-1"]
+    date = conn.execute("SELECT deleted_at FROM deleted_items WHERE key='OMI-1'").fetchone()[0][:10]
+    with pytest.raises(BoardError) as exc:
+        repo.get_item("OMI-1")
+    assert str(exc.value) == f"unknown item OMI-1 (deleted {date})"
+    with pytest.raises(BoardError) as exc:
+        repo.get_item("OMI-9")
+    assert str(exc.value) == "unknown item OMI-9"
