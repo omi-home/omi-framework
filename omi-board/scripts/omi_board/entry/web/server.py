@@ -26,6 +26,7 @@ from ...documents.use_cases.show_docs import get_doc, version_content
 from ...entry import wiring
 from ...entry.web.quota_poller import _poll
 from ...entry.web.routes import _ROUTES, _fetch_models, _now, _refresh
+from ...field_feedback.use_cases.handle_report import show as feedback_show_case
 from ...settings.use_cases.show import show as show_case
 from ...shared.adapters.sqlite.connection import data_version, open_board, open_readonly, transaction
 from ...shared.domain.errors import BoardError
@@ -112,7 +113,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, self._read(lambda conn: item_detail_case(wiring.views_ports(conn), key)))
             elif path.startswith("/api/feedback/"):
                 key = path.removeprefix("/api/feedback/")
-                self._json(200, self._read(lambda conn: wiring.views_ports(conn).feedback.show(key)))
+                self._json(200, self._read(lambda conn: feedback_show_case(wiring.field_feedback_ports(conn), key)))
             elif path == "/api/doc":
                 self._json(200, self._read(self._doc))
             elif path == "/api/doc-diff":

@@ -20,7 +20,6 @@ class Findings(Protocol):
 
 class Feedback(Protocol):
     def list_reports(self, *, status=None, plugin=None) -> list[dict]: ...
-    def show(self, key: str) -> dict: ...
 
 
 class Coordination(Protocol):
