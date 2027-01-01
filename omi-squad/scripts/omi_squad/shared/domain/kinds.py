@@ -11,7 +11,11 @@ def is_group(item: dict) -> bool:
 def owner_of(item: dict, by_key: dict[str, dict]) -> str | None:
     """The feature above the item: walk up through parents of a task kind."""
     parent = item.get("parent")
+    seen = set()
     while parent in by_key and by_key[parent].get("kind") in TASK_KINDS:
+        if parent in seen:
+            return None
+        seen.add(parent)
         parent = by_key[parent].get("parent")
     return parent
 

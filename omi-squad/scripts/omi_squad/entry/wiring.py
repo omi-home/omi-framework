@@ -136,6 +136,9 @@ class _Agents:
     def rescue(self, key: str) -> None:
         agents_rescue.rescue(self._ports(), self.sq, key)
 
+    def record_runs(self, key: str) -> None:
+        agents_collect.record_runs(self._ports(), key)
+
     def check_design(self, key: str) -> None:
         build_packet.check_design(self._ports(), self.sq, self.board.show(key))
 

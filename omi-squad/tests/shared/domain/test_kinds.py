@@ -12,6 +12,9 @@ BY_KEY = {
     "OMI-5": {"key": "OMI-5", "kind": "task", "parent": "OMI-4"},
     "OMI-6": {"key": "OMI-6", "kind": "chore", "parent": "OMI-1"},
     "OMI-7": {"key": "OMI-7", "kind": "task", "parent": "OMI-6"},
+    "OMI-10": {"key": "OMI-10", "kind": "task", "parent": "OMI-11"},
+    "OMI-11": {"key": "OMI-11", "kind": "task", "parent": "OMI-10"},
+    "OMI-12": {"key": "OMI-12", "kind": "task", "parent": "OMI-12"},
 }
 
 
@@ -31,6 +34,8 @@ class Kinds(unittest.TestCase):
             ({"key": "OMI-5", "parent": "OMI-4"}, "OMI-1"),
             ({"key": "OMI-7", "parent": "OMI-6"}, "OMI-1"),
             ({"key": "OMI-9", "parent": "OMI-8"}, "OMI-8"),
+            ({"key": "OMI-10", "parent": "OMI-11"}, None),
+            ({"key": "OMI-12", "parent": "OMI-12"}, None),
         ):
             with self.subTest(item=item):
                 self.assertEqual(expected, owner_of(item, BY_KEY))

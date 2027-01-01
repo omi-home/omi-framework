@@ -88,13 +88,26 @@ def _forward_issues(p: Ports, key: str) -> None:
         p.warnings.warn(line)
 
 
-def _collect(p: Ports, key: str, finished: bool = False) -> Outcome:
+def _record_runs(p: Ports, key: str) -> dict | None:
     state = p.state.load(key)
     files = run_names(p, key)
-    if not files:
+    latest = None
+    for name in files:
+        latest = _record(p, key, state, name)
+    if files:
+        p.state.save(key, state)
+    return latest
+
+
+def record_runs(p: Ports, key: str) -> None:
+    """Record every kept run file that has no row yet and save the state; read no report, move no status."""
+    _record_runs(p, key)
+
+
+def _collect(p: Ports, key: str, finished: bool = False) -> Outcome:
+    latest = _record_runs(p, key)
+    if latest is None:
         return Outcome("infra", f"{key}: no agent run to collect")
-    latest = [_record(p, key, state, f) for f in files][-1]
-    p.state.save(key, state)
     if not latest["ok"]:
         # A finished engineer run, marked timed_out by agent_run or known finished by the caller
         # (harness-neutral: a session proves nothing for opencode), with a valid report.md.
