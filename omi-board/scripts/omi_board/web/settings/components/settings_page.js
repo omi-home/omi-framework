@@ -264,7 +264,7 @@ function onInput(e) {
   const t = e.target;
   if (t.id === "w-url") wizSuggest();
   else if (t.id === "a-url") accountSuggest();
-  if (t.dataset?.range) { $("#o-quota_threshold").textContent = Number(t.value) >= 100 ? "off" : `${t.value}%`; $("#h-quota_threshold").textContent = squadHelp("quota_threshold", { quota_threshold: Number(t.value) }); }
+  if (t.dataset?.range) { $("#o-quota_threshold").textContent = Number(t.value) >= 100 ? "off" : `${t.value}%`; $("#h-quota_threshold").textContent = squadHelp("quota_threshold", { quota_threshold: Number(t.value), quota_stop: data.settings.quota_stop }); }
 }
 async function onChange(e) {
   const t = e.target;
@@ -316,6 +316,7 @@ async function onClick(e) {
       const v = Math.min(max ?? Infinity, Math.max(min, Number(data.settings[b.dataset.step]) + Number(b.dataset.d)));
       await saveSetting(b.dataset.step, v);
     } else if (b.dataset.pick) await saveSetting("account_pick", b.dataset.pick);
+    else if (b.dataset.stop) await saveSetting("quota_stop", b.dataset.stop);
     else if (b.dataset.refresh) await saveSetting("quota_refresh_minutes", Number(b.dataset.refresh));
     else if (b.dataset.add) openWizard(b.dataset.add);
     else if (b.id === "add-next") await wizNextPage();

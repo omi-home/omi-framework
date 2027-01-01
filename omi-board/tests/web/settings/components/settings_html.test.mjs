@@ -72,6 +72,40 @@ test("squadHelp follows the value", () => {
   for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
 });
 
+test("squadHelp says what the threshold does", () => {
+  // Catches: help text that does not say what happens at the threshold for each quota_stop value.
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 100, quota_stop: "on" }),
+    "Off: subscriptions are used up to their limit.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70, quota_stop: "off" }),
+    "Use a subscription last once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70 }),
+    "Use a subscription last once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70, quota_stop: "on" }),
+    "Give a subscription no new run once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70, quota_stop: "off" }),
+    "At the threshold a subscription still runs when no other account can.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70 }),
+    "At the threshold a subscription still runs when no other account can.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70, quota_stop: "on" }),
+    "At the threshold a subscription rests until its window resets. Running agents go on.");
+});
+
+test("squadPanel shows the stop switch", () => {
+  // Catches: no stop row below the threshold, or aria-pressed not following the stored quota_stop.
+  const html = squadPanel({ quota_threshold: 70, quota_stop: "on" }, ctx);
+  const quota = html.slice(html.indexOf('aria-label="Quota and accounts"'));
+  const row = quota.split('<div class="row">').find((r) => r.includes("<b>Stop at the threshold</b>"));
+  assert.ok(row, "row in the Quota and accounts section");
+  assert.ok(quota.indexOf("<b>Quota threshold</b>") < quota.indexOf("<b>Stop at the threshold</b>"));
+  assert.match(row, /aria-label="Stop at the threshold"/);
+  assert.match(row, /data-stop="off" aria-pressed="false">Off<\/button>/);
+  assert.match(row, /data-stop="on" aria-pressed="true">On<\/button>/);
+  assert.match(row, /id="h-quota_stop"/);
+  const off = squadPanel({ quota_threshold: 70, quota_stop: "off" }, ctx);
+  assert.match(off, /data-stop="off" aria-pressed="true">Off<\/button>/);
+  assert.match(off, /data-stop="on" aria-pressed="false">On<\/button>/);
+});
+
 const NOW2 = Date.parse("2026-12-07T10:00:00Z");
 const renderData = {
   accounts: [{ name: "my-consumer", kind: "subscription", provider: "claude-subscription", protocol: null, enabled: true, has_secret: true,

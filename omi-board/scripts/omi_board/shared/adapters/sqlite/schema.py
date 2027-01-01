@@ -682,6 +682,18 @@ DROP TABLE temp.parent_status;
     ).format(fill=", 0") + "\nALTER TABLE plan_review_findings ADD COLUMN sub_number INTEGER NOT NULL DEFAULT 0;",
     # 23: local off hours of a profile in which new work goes to another profile of its level.
     "ALTER TABLE profiles ADD COLUMN off_hours TEXT;",
+    # 24: squad_settings accepts quota_stop (rebuilt: SQLite cannot alter a CHECK); every row is kept.
+    f"""
+CREATE TABLE squad_settings_new (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE CHECK (key IN ('runner','base_branch','max_parallel','max_attempts','quota_threshold','account_pick','gate_slots','quota_refresh_minutes','quality_control_docker','quota_stop')),
+    value TEXT NOT NULL,
+    {_STAMPS}
+);
+INSERT INTO squad_settings_new(id, key, value, created_at, updated_at) SELECT id, key, value, created_at, updated_at FROM squad_settings;
+DROP TABLE squad_settings;
+ALTER TABLE squad_settings_new RENAME TO squad_settings;
+""",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

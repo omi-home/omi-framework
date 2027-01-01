@@ -38,6 +38,16 @@ class SettingsRules(unittest.TestCase):
             check_setting("quality_control_docker", "yes")
         self.assertEqual(str(cm.exception), "quality_control_docker 'yes' must be on or off")
 
+    def test_quota_stop_is_off_by_default_and_on_or_off(self):
+        # Catches: quota_stop given without being asked for, a word other than on/off stored, or out of order.
+        self.assertEqual(DEFAULTS["quota_stop"], "off")
+        self.assertEqual(list(DEFAULTS).index("quota_stop"), list(DEFAULTS).index("quota_threshold") + 1)
+        self.assertEqual(check_setting("quota_stop", "on"), "on")
+        self.assertEqual(check_setting("quota_stop", "off"), "off")
+        with self.assertRaises(BoardError) as cm:
+            check_setting("quota_stop", "yes")
+        self.assertEqual(str(cm.exception), "quota_stop 'yes' must be on or off")
+
     def test_defaults(self):
         self.assertEqual(DEFAULTS["gate_slots"], 2)
         self.assertEqual(DEFAULTS["quota_refresh_minutes"], 10)
