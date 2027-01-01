@@ -307,11 +307,9 @@ class TaskGroups(PipelineBase):
         init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")
         listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
         self.assertEqual(set(listed), {first, second})
-        self.assertNotIn(group, listed)
         self.board.move_status(first, "done")
         listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
         self.assertEqual(listed, [second])
-        self.assertNotIn(after, listed)
         self.board.move_status(second, "done")
         self.assertEqual(self.board.show(group)["status"], "done")
         listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]

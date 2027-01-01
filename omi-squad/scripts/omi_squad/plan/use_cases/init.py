@@ -41,9 +41,10 @@ def init(p: Ports, sq: Squad, plan_rel: str) -> dict:
             else:
                 if sha != before:   # an unchanged host is not "synced" again
                     synced[repo] = sha
-    findings = {repo: p.board.files_check(plan_rel, repo)
-                for repo in dict.fromkeys(task["repo"] for task in runnable)}
-    check_tests(findings, plan_rel, runnable)   # after sync: the host is at develop, as the task will run
+    groups = {task.get("plan_task_number") for task in tasks if is_group(task)}
+    findings = {repo: [f for f in p.board.files_check(plan_rel, repo) if f.get("task") not in groups]
+                for repo in dict.fromkeys(task["repo"] for task in tasks)}
+    check_tests(findings, plan_rel, tasks)   # after sync: the host is at develop, as the task will run
     warnings = p.repos.plan_check(plan_rel, runnable)   # before any push
     for repo in names:
         try:

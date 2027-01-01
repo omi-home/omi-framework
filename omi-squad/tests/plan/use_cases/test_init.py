@@ -401,6 +401,39 @@ class InitFilesCheck(unittest.TestCase):
         self.board.move_status("OMI-2", "done")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], [])
 
+    def _group_plan(self):
+        self.plan.write_text(self.PLAN.format(extra="").rstrip("\n").removesuffix(
+            "- [ ] **Step 1: Write the failing test.**").rstrip("\n") + "\n\n"
+            "### Task 1.1: Part\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Modify: `omi-board/scripts/omi_board/items.py`\n\n"
+            "- [ ] **Step 1: Write the failing test.**\n\n"
+            "### Task 2: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Modify: `omi-board/scripts/omi_board/items.py`\n", encoding="utf-8")
+        part, other = self.board.call(
+            "import-plan", "docs/plans/p.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
+        return "OMI-2", part, other
+
+    GROUP_FINDING = {"task": 1, "test": "omi-board/tests/test_x.py",
+                     "module": "omi-board/scripts/omi_board/items.py",
+                     "line": "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py"}
+
+    def test_a_done_group_does_not_refuse_init(self):
+        # Catches: `init` refused by a group's finding because the group was left out of check_tests' closed set.
+        group, part, other = self._group_plan()
+        self.board.move_status(part, "done")
+        self.assertEqual(self.board.show(group)["status"], "done")
+        with mock.patch.object(self.board, "files_check", return_value=[self.GROUP_FINDING]):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(result["ready"], [other])
+
+    def test_a_group_finding_is_dropped(self):
+        # Catches: `init` refused by a finding on an open group, which has no Files of its own.
+        _, part, other = self._group_plan()
+        with mock.patch.object(self.board, "files_check", return_value=[self.GROUP_FINDING]):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(set(result["ready"]), {part, other})
+
     def test_init_skips_a_cancelled_tasks_findings(self):
         # Catches: `init` refused by a cancelled task's missing Test line.
         self.assertEqual(self.board.show("OMI-2")["status"], "todo")
