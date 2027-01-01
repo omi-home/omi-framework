@@ -1,3 +1,9 @@
+## 0.5.0 (2027-01-01)
+
+### Features
+
+- read sub-tasks in a plan
+
 ## 0.4.3 (2026-12-31)
 
 ### Fixes

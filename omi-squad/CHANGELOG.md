@@ -1,3 +1,25 @@
+## 0.29.0 (2027-01-01)
+
+### Features
+
+- split a stopped task and keep its work
+- refuse to run a group
+- look through a group to its feature
+- start sub-tasks, never their group
+
+### Fixes
+
+- a closed, split or handed over task keeps what it should
+- check the design and pass on open findings at a split
+- address the review of OMI-814
+- address the review of group look-through
+- address the review of sub-task init
+
+### Other
+
+- how to split a task or a bug
+- fix features_since docstring (F-343)
+
 ## 0.28.0 (2027-01-01)
 
 ### Features

@@ -1,6 +1,6 @@
 {
   "name": "omi-lint",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "The layout, architecture and database rules of omi-check, with their tools and the Stop hook.",
   "license": "MIT",
   "author": {

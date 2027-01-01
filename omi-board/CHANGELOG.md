@@ -1,3 +1,43 @@
+## 0.28.0 (2027-01-01)
+
+### Features
+
+- hand a stopped item's work over to its sub-task
+- import the sub-tasks of a plan
+- files-check reads sub-tasks
+- add an item with its files
+- read sub-tasks in a plan
+- store the number of a sub-task
+- refuse a dependency cycle through a group
+- refuse a dependency cycle through a group
+- refuse a dependency cycle through a group
+- show sub-tasks under their group
+- a group's status follows its sub-tasks
+- a task, bug or chore can hold tasks, one level
+
+### Fixes
+
+- a closed, split or handed over task keeps what it should
+- address the review of hand-over
+- address the review of sub-task import
+- address the review of files-check sub-tasks
+- address the review of sub-task plan parsing
+- (F-337) skip delete warning on undecodable plan
+- (F-333) show the clock on a waiting card
+- let a group at stage done follow its sub-tasks
+- log a group's stage reset
+- sync a reopened group before its parent
+- keep a finished task's status when it is no longer a group
+- refuse any child on a moved item and dedupe move errors
+
+### Other
+
+- drop has_agent_runs from the items port protocol
+- how to split a task or a bug
+- list the hand-over command
+- assert the message for malformed task numbers
+- rely on is_group for the stage reset
+
 ## 0.27.0 (2027-01-01)
 
 ### Features
