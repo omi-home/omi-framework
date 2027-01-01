@@ -25,6 +25,9 @@ class NoPlanReviewBoard:
     def tasks_of_plan(self, plan_rel):
         return self.board.tasks_of_plan(plan_rel)
 
+    def show(self, key):
+        return self.board.show(key)
+
     def call(self, *args, stdin=None):
         if args and args[0] == "plan-review":
             raise SquadError("board down")
@@ -286,8 +289,12 @@ class PlanReview(PipelineBase):
 
 
 class PlanBoard:
-    def __init__(self):
+    def __init__(self, links=None):
         self.calls = []
+        self.links = list(links or [])
+
+    def show(self, key):
+        return {"key": key, "links": self.links}
 
     def tasks_of_plan(self, plan_rel):
         return [{"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api", "links": []}]
@@ -299,6 +306,59 @@ class PlanBoard:
 
 class PlanCopyInMemory(unittest.TestCase):
     """The plan copy, the old review's removal and the request reach the run folder only through `p.runs`."""
+
+    def _review(self, runs, board=None):
+        p = pipeline_fake_ports(board=board or PlanBoard(), state=FakeState({"OMI-1": {"base_sha": "b0"}}),
+                                runs=runs, repos=FakeRepos("sandbox/api"),
+                                containers=SimpleNamespace(remove_group=lambda owner: None),
+                                release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
+        return review_plan(p, SimpleNamespace(base_branch="develop", constraints=None, apps=[]),
+                           "docs/plans/p.md")
+
+    def test_review_plan_writes_and_names_criteria_of_the_plan(self):
+        # Catches: the plan review checking the diff without the written acceptance criteria.
+        runs = FakeFiles(runs={"OMI-1": {}},
+                         workspace={"docs/plans/p.md": "# Plan\n\n## Acceptance criteria\n"
+                                                       "- First one\n- Second one\n"})
+        board = PlanBoard(links=[{"kind": "plan", "target": "docs/plans/p.md"}])
+        self.assertEqual(self._review(runs, board).kind, "suite_fail")
+        self.assertEqual(runs.read("OMI-1", "criteria.md"), "- First one\n- Second one\n")
+        request = runs.read("OMI-1", "review-request.md")
+        self.assertIn("The plan: /runs/OMI-1/plan.md.\nThe acceptance criteria: /runs/OMI-1/criteria.md.", request)
+        self.assertIn("For each one, check that the code does it for every variant it covers "
+                      "(harness, stack, system, role); one it does not is a `bug`.", request)
+
+    def test_review_plan_writes_criteria_of_the_linked_spec(self):
+        # Catches: taking the plan's Goal instead of the linked spec's acceptance criteria.
+        runs = FakeFiles(runs={"OMI-1": {}},
+                         workspace={"docs/plans/p.md": "# Plan\n\n**Goal:** Plan goal.\n",
+                                    "docs/specs/s.md": "## Acceptance criteria\n- Spec one\n- Spec two\n"})
+        board = PlanBoard(links=[{"kind": "plan", "target": "docs/plans/p.md"},
+                                 {"kind": "spec", "target": "docs/specs/s.md"}])
+        self.assertEqual(self._review(runs, board).kind, "suite_fail")
+        self.assertEqual(runs.read("OMI-1", "criteria.md"), "- Spec one\n- Spec two\n")
+        self.assertIn("The acceptance criteria: /runs/OMI-1/criteria.md.",
+                      runs.read("OMI-1", "review-request.md"))
+
+    def test_review_plan_without_criteria_has_no_file_or_line(self):
+        # Catches: a review request naming criteria.md when no linked document has acceptance criteria.
+        for links, workspace in (
+            ([{"kind": "plan", "target": "docs/plans/p.md"}], {"docs/plans/p.md": "# Plan\n\n**Goal:** Plan goal.\n"}),
+            ([], {"docs/plans/p.md": "# Plan\n"}),
+        ):
+            with self.subTest(links=links):
+                runs = FakeFiles(runs={"OMI-1": {}}, workspace=workspace)
+                self.assertEqual(self._review(runs, PlanBoard(links)).kind, "suite_fail")
+                self.assertIsNone(runs.read("OMI-1", "criteria.md"))
+                self.assertNotIn("criteria.md", runs.read("OMI-1", "review-request.md"))
+
+    def test_review_plan_removes_stale_criteria_without_criteria(self):
+        # Catches: an earlier run's criteria.md staying beside a plan that now has no acceptance criteria.
+        runs = FakeFiles(runs={"OMI-1": {"criteria.md": "stale\n"}},
+                         workspace={"docs/plans/p.md": "# Plan\n"})
+        self.assertEqual(self._review(runs).kind, "suite_fail")
+        self.assertIsNone(runs.read("OMI-1", "criteria.md"))
+        self.assertNotIn("criteria.md", runs.read("OMI-1", "review-request.md"))
 
     def test_plan_copied_and_old_review_removed(self):
         # Catches: the reviewer seeing an old review.md, or no copy of the plan in runs/<KEY>/plan.md.

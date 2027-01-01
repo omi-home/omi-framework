@@ -281,6 +281,12 @@ class SkillLint(unittest.TestCase):
         self.assertIn("Architecture", text)
         self.assertIn("never nit", text)
 
+    def test_plan_self_review_checks_criteria_for_every_variant(self):
+        # Catches: a plan whose acceptance criterion has a task for only one harness, stack, system or role.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Each acceptance criterion has a task for every variant it covers "
+                      "(harness, stack, system, role), or is narrowed.", text)
+
     def test_plan_and_review_hold_the_no_test_rules(self):
         # Catches: a plan the gate refuses for a missing test, because the skills never said the note exists.
         plan = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
