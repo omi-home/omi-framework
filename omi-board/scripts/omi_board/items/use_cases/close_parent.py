@@ -32,7 +32,7 @@ def sync_feature(p: Ports, parent_id: int) -> None:
         if new != parent["status"]:
             p.items.log_event(parent["id"], "board", "status", parent["status"], new)
             changes["status"] = new
-        if parent["kind"] in TASK_KINDS and is_group(parent["kind"], statuses) and parent["stage"] is not None:
+        if is_group(parent["kind"], statuses) and parent["stage"] is not None:
             p.items.log_event(parent["id"], "board", "stage", parent["stage"], None)
             changes["stage"] = None
         if changes:
