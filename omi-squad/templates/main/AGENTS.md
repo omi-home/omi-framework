@@ -22,7 +22,7 @@ You are the main session of this workspace: project manager, BA, architect, UI/U
 | merged | update progress; start the next wave |
 | needs_decision / blocked | answer, or ask the user if it is a design decision; then `fix` |
 | findings | filter with `review-feedback`; write `fix-<n>.md`; `fix`; defer the rest as board findings |
-| max_attempts | split the task or order it after others (never fix it yourself) |
+| max_attempts | split the task (`### Task 5.1`, then `split OMI-n`) or order it after others (never fix it yourself) |
 | quota | tell the user the reset time and the board's quota view; add or re-enable an account, or wait; then `run` again |
 | infra / refused / sync | tell the user what broke and the one command that fixes it |
 

@@ -14,14 +14,13 @@ The board is the workspace's task store: `.omi/board/board.db`. `<omi-board>` be
 `python "<skill-dir>/../../scripts/omi_board.py" --root "<workspace>"`, where `<skill-dir>` is this
 skill's base directory and `<workspace>` the folder that holds `.omi/` (never a repo root).
 
-**Never open `board.db` directly** (no `sqlite3`, no SQL): use the CLI. Add `--json` when you need
-to read the result; it goes to stdout, errors are one `omi-board: ...` line on stderr (exit 1 for a
-bad key or value, 2 for a bad root or config, 3 when the database stayed busy: retry).
+**Never open `board.db` directly** (no `sqlite3`, no SQL): use the CLI. Add `--json` to read the
+result from stdout; errors are one `omi-board: ...` line on stderr (exit 1 bad key or value, 2 bad root or config, 3 database busy: retry).
 
 ## When to run what
 
 - **After the user approves a plan:** `<omi-board> import-plan docs/plans/<plan>.md --repo <repo>`.
-  It creates one `feature` item (titled by the plan's `# ` heading) and one `task` per `### Task <n>:` with its files,
+  It creates one `feature` item (titled by the plan's `# ` heading) and one `task` per `### Task <n>:` with its files; `### Task <n>.<m>:` becomes a sub-task of Task `<n>`,
   risk, dependencies (declared, plus earlier tasks that edit the same file; a (uses ...) test no step names is only run), plan/spec/design links and a
   `ui` label for tasks with a `Design:` line; new tasks of a plan the squad already started come in ready and can run at once — run `files-check` on the plan before `doc approve`. Run it again after editing the plan: it updates what
   the plan owns and never touches status, stage, assignee or milestone of an existing task. `missing` in the output
@@ -48,6 +47,7 @@ bad key or value, 2 for a bad root or config, 3 when the database stayed busy: r
   sections; fill them all (those marked `(optional)` may go), then `<omi-board> add bug "<title>"
   --body-file bug.md --priority p1 --repo <repo>` (or `--body "..."`). A body missing a required
   section is refused; `add` with no body stores the empty template. Priority `p0`–`p3`.
+- **Split a bug or a task without a plan:** `<omi-board> add task "<title>" --parent OMI-<bug> --file modify:<path>` (repeat `--file`) splits a bug or a task without a plan; the parent is never run and is done with its last sub-task.
 - **Move work by hand** (the squad moves its own items): `<omi-board> move OMI-12 --status blocked`
   or `--stage done` (`ready`/`waiting` refused: the board works them out, use `todo`); cancel with `--status cancelled --reason "<why>"` (refused with open children: add `--children` to cancel them too); `<omi-board> move OMI-12 OMI-13 --parent OMI-3`
   (`--parent none` detaches, all or nothing, a plan's task cannot move); `<omi-board> assign OMI-12 user`; `<omi-board> edit OMI-12 --priority p0`; `<omi-board> delete OMI-12 --reason "<why>" [--children] [--dry-run]` (only `cancelled` items, backs the board up first and prints the path; warns when a plan still has the task).

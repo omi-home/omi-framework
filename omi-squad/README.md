@@ -40,6 +40,7 @@ Each gate container is limited to 2 to 4 CPUs of the host's share across the gat
 | `next` | ready tasks whose dependencies are done and whose files are free, with the level each runs at |
 | `run <KEY>... \| --wave [--profile --model --effort]` | dispatch → omi-lint's violations back to the engineer → gate → review (medium or high risk) → merge queue for each task, in parallel, until each reaches a stop; then sync the host repos and stop the slots if nothing else runs |
 | `fix <KEY> <file>` | resume the task's engineer session with the file (an answer or findings to fix), then continue from the gate |
+| `split <KEY>` | hand a stopped item's work over to its first sub-task (branch, commits and session), then print the `fix` command that continues it |
 | `review-draft <plan> --repo <repo> [--answers <file>]` | check the plan's files and lint with the scripts, then have an independent reviewer read the draft before approval; stops as `clean` / `reviewed` / `findings` / `plan_check` / `quota` / `infra` / `blocked`; `--answers` gives the answers to the last findings for round 2 |
 | `review-plan <plan>` | one quick review of the finished plan's whole diff since `init`; records the parent's plan review as `running`, `open`, `clean` or `none` |
 | `release <repo>` / `release finish <repo>` | full suite (each app's `verify` commands, then its `lint` commands), version, CHANGELOG, push develop, PR develop → main (needs `gh`); after the user merges it on GitHub: tag main, sync develop, close the milestone |
