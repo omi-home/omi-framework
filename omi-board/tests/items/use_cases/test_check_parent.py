@@ -109,6 +109,13 @@ class CheckParent(unittest.TestCase):
             return ("task", self._row(parent), None,
                     f"{parent} has started work and waits to run again: run it to its next stop, then add the sub-tasks")
 
+        def cancelled_with_agent_runs():
+            parent = self._task_parent()
+            self._set(parent, status="cancelled", reason="dropped")
+            self._runs(parent)
+            return ("task", self._row(parent), None,
+                    f"{parent} is cancelled: it cannot be split; add an item beside it")
+
         def moved_item_with_only_cancelled_children():
             parent = self._task_parent()
             item = self._add("task", "I")
@@ -128,6 +135,7 @@ class CheckParent(unittest.TestCase):
             "P is done with no group": done_parent,
             "P has runs and no stage": started_parent_with_no_stage,
             "P has runs at stage ready": started_parent_at_ready,
+            "P is cancelled with agent runs": cancelled_with_agent_runs,
         }
         for name, setup in cases.items():
             with self.subTest(name):

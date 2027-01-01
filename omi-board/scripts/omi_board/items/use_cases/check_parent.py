@@ -6,7 +6,7 @@ from ..ports import Ports
 from .dependencies import check_cycle
 
 
-def _check_parent_state(p: Ports, parent_row) -> bool:
+def _check_parent_state(p: Ports, parent_row, skip_closed: bool = False) -> None:
     key = parent_row["key"]
     if running(parent_row["stage"], parent_row["status"]):
         raise BoardError(f"{key} is running (stage {parent_row['stage']}): wait for its stop line, "
@@ -14,11 +14,13 @@ def _check_parent_state(p: Ports, parent_row) -> bool:
     if p.items.queue_state(parent_row["id"]) is not None:
         raise BoardError(f"{key} is in the merge queue: run merge first")
     group = is_group(parent_row["kind"], p.items.child_statuses(parent_row["id"]))
+    if not skip_closed and (parent_row["status"] == "cancelled"
+                            or (parent_row["status"] == "done" and not group)):
+        raise BoardError(f"{key} is {parent_row['status']}: it cannot be split; add an item beside it")
     if (not group and parent_row["stage"] in (None, "ready")
             and p.items.has_agent_runs(parent_row["id"])):
         raise BoardError(f"{key} has started work and waits to run again: "
                          "run it to its next stop, then add the sub-tasks")
-    return group
 
 
 def _check_cycle(p: Ports, parent_row, item, deps, moved=None) -> None:
@@ -40,9 +42,7 @@ def check(p: Ports, kind: str, parent_row, item=None) -> None:
             raise BoardError(f"{key} is a sub-task of {grand['key']}: only one level is allowed")
     if item is not None and p.items.child_statuses(item["id"]):
         raise BoardError(f"{item['key']} has sub-tasks: only one level is allowed")
-    group = _check_parent_state(p, parent_row)
-    if parent_row["status"] == "cancelled" or (parent_row["status"] == "done" and not group):
-        raise BoardError(f"{key} is {parent_row['status']}: it cannot be split; add an item beside it")
+    _check_parent_state(p, parent_row)
     if item is not None:
         moved = (item["id"], item["parent_item_id"], parent_row["id"])
         _check_cycle(p, parent_row, item, p.items.dependencies(parent_row["id"]), moved)
@@ -55,7 +55,7 @@ def check_reopen(p: Ports, item) -> None:
     parent_row = p.items.get_item(p.items.key_of(parent_id))
     if parent_row["kind"] not in TASK_KINDS:
         return
-    _check_parent_state(p, parent_row)
+    _check_parent_state(p, parent_row, skip_closed=True)
     deps = list(dict.fromkeys(
         p.items.dependencies(parent_row["id"]) + p.items.dependencies(item["id"])))
     _check_cycle(p, parent_row, item, deps)
