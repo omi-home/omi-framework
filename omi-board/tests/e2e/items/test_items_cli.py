@@ -337,6 +337,31 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("ready", out)
         self.assertNotIn("todo", out)
 
+    def test_add_a_sub_task_of_a_bug_with_files(self):
+        run_cli(self.root, "add", "bug", "Crash")
+        key = run_cli_json(self.root, "add", "task", "Fix it", "--parent", "OMI-1",
+                           "--file", "modify:a.py", "--file", "test:t.py")["key"]
+        shown = run_cli_json(self.root, "show", key)
+        self.assertEqual(shown["parent"], "OMI-1")
+        self.assertEqual(shown["files"], [{"action": "modify", "path": "a.py"},
+                                          {"action": "test", "path": "t.py"}])
+
+    def test_add_with_file_none(self):
+        code, out, err = run_cli(self.root, "add", "task", "T", "--file", "none")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("add: --file needs <create|modify|test>:<path>", err)
+        self.assertEqual(run_cli_json(self.root, "list"), [])
+
+    def test_a_bug_is_done_after_its_second_sub_task(self):
+        run_cli(self.root, "add", "bug", "Crash")
+        run_cli(self.root, "add", "task", "Part one", "--parent", "OMI-1")
+        run_cli(self.root, "add", "task", "Part two", "--parent", "OMI-1")
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+
     def test_a_second_level_is_refused(self):
         run_cli(self.root, "add", "task", "P")
         run_cli(self.root, "add", "task", "S", "--parent", "OMI-1")
@@ -536,7 +561,7 @@ class Items(unittest.TestCase):
         # Catches: cli.py _Parser.error matching any message containing --file (so `finding add
         # --file` with no value, or an unrecognized --file, exits 2/ConfigError instead of 1).
         self.assertEqual(run_cli(self.root, "finding", "add", "--file")[0], 1)
-        self.assertEqual(run_cli(self.root, "add", "task", "T", "--file", "x")[0], 1)
+        self.assertEqual(run_cli(self.root, "show", "OMI-1", "--file", "x")[0], 1)
 
     def test_epic_template_text_is_develops(self):
         expected = (

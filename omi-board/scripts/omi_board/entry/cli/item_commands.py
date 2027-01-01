@@ -28,7 +28,12 @@ def _cmd_add(args, conn, root):
         body = template_case.template(p, args.kind)
     elif missing := sections.missing_sections(template_case.template(p, args.kind), body):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; see `template {args.kind}` for the sections")
+    given = getattr(args, "file", None)
+    if given is not None and any(action == "none" for action, _ in given):
+        raise BoardError("add: --file needs <create|modify|test>:<path>")
     key = add_item_case.add_item(p, id_prefix(root), args.kind, args.title, body=body, priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
+    if given:
+        set_files.set_files(p, key, list(given), args.actor)
     return {"key": key}, key
 
 
@@ -222,6 +227,8 @@ def register(sub, common, command):
     body.add_argument("--body-file", help="read the body from this file")
     p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--level")
     p.add_argument("--repo"); p.add_argument("--parent")
+    p.add_argument("--file", action="append", type=_file_arg, metavar="<create|modify|test>:<path>",
+                   help="add the item's Files (repeatable; repeated paths dropped)")
 
     command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
     command("show", _cmd_show, "show one item").add_argument("key")
