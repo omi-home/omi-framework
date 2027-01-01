@@ -3,6 +3,7 @@ item is identified by (plan path, task number), and a re-import changes only wha
 level, repo, parent, files, plan dependencies, plan links, plan feedback fixes, the `ui` label, and the feature's kind),
 never status, stage or assignee of an existing item. New tasks come in without a stage, even when the plan already
 started: main runs `init` again, which checks them against develop and marks them ready.
+`### Task <n>.<m>:` becomes a child of Task n's item, which is then a group whose status and stage follow its sub-tasks.
 The optional header lines `**Type:**` (feature kind), `**Epic:**` (the feature's parent) and
 `**Milestone:**` (feature and tasks) are owned by the plan only when present: without them, parent and milestone
 stay as they are.

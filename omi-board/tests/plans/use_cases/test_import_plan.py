@@ -441,7 +441,7 @@ def test_sub_tasks(tmp_path, subtests):
         conn, root, plan = _sub_task_board(tmp_path, "both-deps")
         try:
             p = items_ports(conn)
-            out = _import_sections(conn, root, plan, [GROUP, ONE, TWO, _section(
+            _import_sections(conn, root, plan, [GROUP, ONE, TWO, _section(
                 6, "Six", depends="Task 5", files=[("Modify", "a.py"), ("Create", "c.py")])])
             by = _keys(conn)
             six = by[6]
@@ -457,7 +457,7 @@ def test_sub_tasks(tmp_path, subtests):
         conn, root, plan = _sub_task_board(tmp_path, "shared-file")
         try:
             p = items_ports(conn)
-            out = _import_sections(conn, root, plan, [GROUP,
+            _import_sections(conn, root, plan, [GROUP,
                 _section("5.1", "Five one", files=[("Modify", "shared.py")]),
                 _section("5.2", "Five two", files=[("Modify", "shared.py")])])
             by = _keys(conn)
