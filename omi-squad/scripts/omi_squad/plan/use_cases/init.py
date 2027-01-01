@@ -15,7 +15,9 @@ def _pick_errors(p: Ports, needed: dict) -> dict:
         try:
             p.board.pick_for(role, level)
         except SquadError as exc:
-            errors[(role, level)] = str(exc)
+            text = str(exc)
+            if "off hours until" not in text:   # the profile comes back by itself once they end
+                errors[(role, level)] = text
     return errors
 
 

@@ -149,6 +149,21 @@ class AgentRunFakes(unittest.TestCase):
                             fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
         self.assertEqual((outcome.kind, outcome.detail), ("quota", resting.removeprefix("quota:").strip()))
 
+    def test_provider_unavailable_with_an_off_hours_profile_left_is_quota(self):
+        # Catches: a credential skip stopping the task as infra while another profile of the level is in its off
+        # hours and comes back by itself, and the stop not saying how to run it now anyway.
+        picks = [{"profile": "p1", "level": "medium", "harness": "fake", "model": "m", "effort": "low",
+                  "account": "A"}]
+        board, ports = self._credential_ports(picks, [self._credential_failure()],
+                                              ["No active credentials for provider: x"])
+        off = "quota: no engineer profile of level medium can run; p1: skipped in this step; p2: off hours until 11:00"
+        self._then_quota(board, off)
+        outcome = agent_run(ports, self.sq, "OMI-2", kind="eng", role="engineer", finish=False,
+                            fresh=lambda h, m, e: h.build_cmd("", "engineer", m, e))
+        self.assertEqual((outcome.kind, outcome.detail),
+                         ("quota", off.removeprefix("quota:").strip() +
+                          "; run it now anyway: run OMI-2 --profile p2"))
+
     @staticmethod
     def _then_quota(board, text):
         """The fake board's `pick_for` hands out the scripted picks, then raises `text`."""

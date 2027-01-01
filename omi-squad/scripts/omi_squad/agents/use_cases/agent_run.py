@@ -7,6 +7,7 @@ from ...shared.domain.naming import display_name
 from ...shared.domain.squad import Squad
 from ...shared.domain.squad_core import LINT_RESULT, lint_job
 from ...shared.domain.errors import DockerTimeout, InfraError, SquadError
+from ..domain.off_hours import run_anyway
 from ..domain.report import Outcome, parse_report
 from ..domain.usage_limit import reset_stamp
 from ..ports import Ports
@@ -82,7 +83,7 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
     the same way, without resting the account; with `finish` the work is pushed first, so a model-down move keeps
     uncommitted work on the pushed branch; a later pick with the same account and model is passed by without a
     run; none left → Outcome("infra"), or Outcome("quota") while one of them
-    rests. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
+    rests or is in its off hours, with `run_anyway` appended to the detail. A start that dies on the shared database lock (`h.start_locked`) finishes its row as `error` and
     retries the same pick, sleeping `START_RETRY_SECONDS` between tries, at most three retries per step;
     without one left the run ends as a plain failure. The first run of the step whose stream went silent (`silent`
     of the parsed run) resumes its session on the same pick, pushed first with `finish`; a second one, or one with
@@ -118,11 +119,13 @@ def agent_run(p: Ports, sq: Squad, key: str, *, kind: str, role: str, fresh, fin
                 try:
                     answer = pick(not tried and not skipped)   # before the run row: no profile ready starts nothing
                 except SquadError as exc:
-                    if str(exc).startswith("quota:") and skipped and "resting until" not in str(exc):
-                        # none rests: no wait brings a profile of the level back
+                    if str(exc).startswith("quota:") and skipped and "resting until" not in str(exc) \
+                            and "off hours until" not in str(exc):
+                        # none rests or waits for its off hours: no wait brings a profile of the level back
                         return Outcome("infra", f"{provider_error}; no other {role} profile of level {level} can run")
                     if str(exc).startswith("quota:"):
-                        return Outcome("quota", str(exc).removeprefix("quota:").strip())
+                        detail = str(exc).removeprefix("quota:").strip()
+                        return Outcome("quota", detail + run_anyway(detail, role, key))
                     raise
                 if (answer["account"], model or answer["model"]) in unavailable:
                     skipped += (answer["profile"],)

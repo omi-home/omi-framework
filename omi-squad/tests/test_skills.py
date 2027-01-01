@@ -191,6 +191,17 @@ class Skill(unittest.TestCase):
         self.assertIn("wait for OMI-m", row)
         self.assertIn("run the command the stop names", row)
 
+    def test_skill_documents_off_hours_quota(self):
+        # Catches: main not told to wait for a profile's off hours or run the command the stop names.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        lines = body.splitlines()
+        row = next(line for line in lines if "off hours until" in line)
+        resting = next(i for i, line in enumerate(lines) if "resting until <ts>" in line)
+        self.assertEqual(lines.index(row), resting + 1)
+        self.assertIn("wait for that time and `run` again", row)
+        self.assertIn("run the command it names", row)
+        self.assertIn("Settings, profile", row)
+
     def test_skill_documents_scope(self):
         # Catches: main not told a change outside Files stops for a decision (extend Files, or undo), or the
         # reviewer never naming the file its suggested fix needs outside Files.

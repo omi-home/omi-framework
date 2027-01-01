@@ -1,9 +1,11 @@
 """Every subscription at its usage limit: stop `quota`, the item back to ready, nothing counted."""
+from datetime import datetime
 from unittest import mock
 
 from fake_squad import PipelineBase, add_account
 from helpers import STREAM_LIMIT, run_cli
 from omi_squad.pipeline.domain.stops import needs_main
+from omi_squad.pipeline.use_cases import run_task
 from omi_squad.pipeline.use_cases.run import run
 from omi_squad.agents.use_cases import dispatch as agents_dispatch_mod
 from omi_squad.agents.use_cases.dispatch import resume as agents_resume
@@ -66,6 +68,65 @@ class Quota(PipelineBase):
         item = self.board.show("OMI-2")
         self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
         self.assertEqual(self.board.call("locks"), [])
+
+    @staticmethod
+    def _days(offset):
+        days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        return days[(datetime.now().weekday() + offset) % 7]
+
+    def _off_now(self):
+        """Local hours off at any hour: <yesterday>-<tomorrow> 00:00-24:00."""
+        return f"{self._days(-1)}-{self._days(1)} 00:00-24:00"
+
+    def _not_off_now(self):
+        """Local hours that never hold today: <today+3>-<today+4> 00:00-24:00."""
+        return f"{self._days(3)}-{self._days(4)} 00:00-24:00"
+
+    def test_only_low_engineer_in_off_hours_stops_quota_with_the_command(self):
+        self.board.call("squad-config", "profile", "edit", "engineer-low",
+                        "--off-hours", self._off_now())
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
+        self.assertRegex(stops[0].detail,
+                         r"^no engineer profile of level low can run; engineer-low: off hours until [^;]+; "
+                         r"run it now anyway: run OMI-2 --profile engineer-low$")
+        self.assertTrue(needs_main(stops[0]))
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(self.board.call("locks"), [])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 0)
+
+    def test_the_named_command_runs_a_profile_inside_its_off_hours(self):
+        self.board.call("squad-config", "profile", "edit", "engineer-low",
+                        "--off-hours", self._off_now())
+        code, out, err = run_cli(self.sq.root, "run", "OMI-2", "--profile", "engineer-low")
+        self.assertEqual(code, 0, f"{out}\n{err}")
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["profile"] for r in rows], ["engineer-low"])
+        self.assertEqual(self.board.show("OMI-2")["status"], "done")
+
+    def test_a_fix_round_keeps_its_profile_when_its_off_hours_begin(self):
+        # Catches: a gate failure moving the fix round to another profile (losing the session) once the profile
+        # that ran the first round enters its off hours.
+        self.board.call("squad-config", "profile", "edit", "engineer-low",
+                        "--off-hours", self._not_off_now())
+        self.fake.verify_plan.write_text("1")   # the first gate fails; the fix round passes
+        real_gate = run_task.gate
+
+        def gate(*args, **kwargs):
+            self.board.call("squad-config", "profile", "edit", "engineer-low",
+                            "--off-hours", self._off_now())
+            return real_gate(*args, **kwargs)
+
+        with mock.patch.object(run_task, "gate", gate):
+            stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual([s.kind for s in stops], ["merged"])
+        rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
+        self.assertEqual([r["profile"] for r in rows], ["engineer-low", "engineer-low"])
+        argvs = self.fake.harness_argvs()
+        self.assertEqual(len(argvs), 2)
+        self.assertIn("--resume", argvs[1])
+        self.assertEqual(argvs[1][argvs[1].index("--resume") + 1], "s-1")
 
 
 if __name__ == "__main__":
