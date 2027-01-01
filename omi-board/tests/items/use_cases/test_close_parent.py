@@ -210,11 +210,11 @@ def test_a_done_task_that_is_no_group_anymore_keeps_its_status_and_stage(board, 
 
 def test_a_ready_parent_with_all_cancelled_sub_tasks_keeps_its_stage(board):
     g = _add(board, "task", "G")
-    _set(board, g, stage="ready")
     a = _add(board, "task", "A", parent=g)
     b = _add(board, "task", "B", parent=g)
     _set(board, a, status="cancelled", reason="no")
     _set(board, b, status="cancelled", reason="no")
+    _set(board, g, stage="ready")
     assert get_item(board[1], g)["stage"] == "ready"
     assert delete_items(board[1], [a], False, "dropped", "main") == [a]
     assert (get_item(board[1], g)["status"], get_item(board[1], g)["stage"]) == ("todo", "ready")
