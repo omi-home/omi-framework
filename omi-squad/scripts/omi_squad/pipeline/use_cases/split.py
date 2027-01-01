@@ -31,7 +31,8 @@ def _stopped_group(p: Ports, key: str) -> dict:
 
 def split(p: Ports, sq: Squad, key: str) -> dict:
     """Hand the work of `key` over to its first sub-task, ready for `fix`. Every refusal is a SquadError that leaves
-    both items as they were, except that work the hub never got may have been pushed to the item's own branch."""
+    both items as they were, except that work the hub never got may have been pushed to the item's own branch and a
+    killed run may have got its end."""
     to = _stopped_group(p, key)["sub_tasks"][0]
     handles = []
     try:
