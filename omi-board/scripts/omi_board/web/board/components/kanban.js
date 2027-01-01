@@ -24,7 +24,7 @@ export function renderKanban(items, snap, state, nowMs = Date.now()) {
       <div class="foot">${needsMain ? '<span class="badge needs-main">needs main</span>' : showStage ? pill(c, c.stage_since, nowMs) : ""}${waitsHtml}
         ${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}
         <span class="sp">${c.open_findings ? `<span class="finding" title="open findings">● ${c.open_findings}</span>` : ""}
-        ${live(c) && c.stage_since ? (stopped ? `<span>${ICON.clock} ${stoppedClock(c)}</span>` : `<span data-since="${esc(c.stage_since)}">${ICON.clock} ${clock(c.stage_since)}</span>`) : ""}
+        ${(live(c) || needsMain) && c.stage_since ? (stopped ? `<span>${ICON.clock} ${stoppedClock(c)}</span>` : `<span data-since="${esc(c.stage_since)}">${ICON.clock} ${clock(c.stage_since)}</span>`) : ""}
         <span>${money(costOf(c))}</span></span></div></article>`;
   };
   return `<div class="board five">${COLUMNS.map((col) => `

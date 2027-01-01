@@ -61,6 +61,16 @@ test("a blocked card and a task at stage waiting carry the needs main badge", ()
   }
 });
 
+test("a waiting card shows how long it has been waiting for main", () => {
+  const since = new Date(Date.now() - 12 * 60000).toISOString();
+  const parked = it("OMI-5", { status: "in_review", stage: "waiting", stage_before: "review", stage_since: since });
+  const html = renderKanban([parked], { items: [parked] }, state);
+  const card = html.slice(html.indexOf(`data-key="OMI-5"`), html.indexOf("</article>"));
+  assert.match(card, /<span class="badge needs-main">needs main<\/span>/);
+  assert.match(card, new RegExp(`data-since="${since}"`));
+  assert.match(card, /> 12m<\/span>/);
+});
+
 test("a sub-task card names its group's key before the group's title, and the group has no card", () => {
   const feature = it("OMI-1", { kind: "feature", title: "Feature one" });
   const group = it("OMI-5", { parent: "OMI-1", title: "Group title", sub_tasks: ["OMI-6"] });
