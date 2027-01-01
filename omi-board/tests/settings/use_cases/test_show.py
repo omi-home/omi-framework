@@ -1,4 +1,5 @@
 """omi_board.settings.use_cases.show: the whole squad configuration, never a secret."""
+from datetime import datetime
 import json
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from omi_board.profiles.use_cases.edit_profile import edit_profile
 from omi_board.quota.use_cases.record import record
 from omi_board.settings.use_cases.show import show
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
+from omi_board.shared.domain.stamps import stamp
 
 NOW = "2026-12-07T10:00:00Z"
 SECRET = "sk-abc12345"
@@ -43,7 +45,8 @@ class Show(unittest.TestCase):
         from omi_board.settings.domain.settings_rules import DEFAULTS
         self.assertEqual(shown["settings"], DEFAULTS)
         self.assertEqual(sorted(shown["profiles"], key=lambda p: p["name"]),
-                         sorted([*DEFAULT_PROFILES, QUALITY_CONTROL_PROFILE], key=lambda p: p["name"]))
+                         sorted([{**p, "off_until": None} for p in [*DEFAULT_PROFILES, QUALITY_CONTROL_PROFILE]],
+                               key=lambda p: p["name"]))
         self.assertEqual(shown["accounts"], [])
         self.assertEqual(shown["history"], [])
         self.assertEqual([(p["name"], p["model"], p["effort"], p["level"], p["position"]) for p in shown["profiles"]],
@@ -52,6 +55,18 @@ class Show(unittest.TestCase):
                           ("engineer", "sonnet", "medium", "medium", 1),
                           ("reviewer-medium", "sonnet", "medium", "medium", 1),
                           ("engineer-low", "sonnet", "low", "low", 1)])
+
+    def test_show_reports_off_until(self):
+        # Catches: off_until missing in show (and so in show --json and /api/settings), or present outside the hours.
+        hours = "mon-fri 08:00-11:00,13:00-17:00"
+        self.do(edit_profile, profiles_ports, "engineer", "t", off_hours=hours)
+        local = lambda hour: datetime(2027, 1, 4, hour, 0).astimezone()
+        by = lambda now: {p["name"]: p for p in show(self.p, stamp(local(now)))["profiles"]}
+        self.assertEqual(by(9)["engineer"]["off_until"], stamp(local(11)))
+        self.assertIsNone(by(12)["engineer"]["off_until"])
+        self.assertIsNone(by(9)["reviewer"]["off_until"])
+        self.do(edit_profile, profiles_ports, "engineer", "t", enabled=False)
+        self.assertEqual(by(9)["engineer"]["off_until"], stamp(local(11)))
 
     def test_show_lists_the_quota_sources(self):
         sources = show(self.p, NOW)["quota_sources"]

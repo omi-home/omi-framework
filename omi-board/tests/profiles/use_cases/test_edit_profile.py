@@ -134,6 +134,45 @@ def test_profile_level_checked(board):
         add_profile(p, "x", "engineer", "sonnet", "low", "t", level="huge")
 
 
+def test_edit_off_hours_and_history(board):
+    conn, p = board
+
+    def stored():
+        return next(x for x in p.profiles.all_profiles() if x["name"] == "engineer")["off_hours"]
+
+    def history():
+        return [(h["field"], h["old"], h["new"]) for h in shown_history(conn)]
+
+    with transaction(conn):
+        edit_profile(p, "engineer", "t", off_hours="Mon-Fri 8:00-11:00")
+        assert stored() == "mon-fri 08:00-11:00"
+        edit_profile(p, "engineer", "t", model="haiku")
+    assert stored() == "mon-fri 08:00-11:00"
+    assert ("off_hours", None, "mon-fri 08:00-11:00") in history()
+    count = len([h for h in history() if h[0] == "off_hours"])
+    with transaction(conn):
+        edit_profile(p, "engineer", "t", off_hours="MON-FRI 08:00-11:00")
+    assert len([h for h in history() if h[0] == "off_hours"]) == count
+    with transaction(conn):
+        edit_profile(p, "engineer", "t", off_hours="none")
+    assert stored() is None
+    assert ("off_hours", "mon-fri 08:00-11:00", None) in history()
+    with transaction(conn):
+        edit_profile(p, "engineer", "t", off_hours="sat 9:00-10:00")
+    with transaction(conn):
+        edit_profile(p, "engineer", "t", off_hours=None)
+    assert stored() is None
+    assert ("off_hours", "sat 09:00-10:00", None) in history()
+
+
+def test_edit_invalid_off_hours_stores_nothing(board):
+    conn, p = board
+    with pytest.raises(BoardError, match="must end after it starts"):
+        edit_profile(p, "engineer", "t", off_hours="mon-fri 11:00-08:00")
+    assert next(x for x in p.profiles.all_profiles() if x["name"] == "engineer")["off_hours"] is None
+    assert not [h for h in shown_history(conn) if h["field"] == "off_hours"]
+
+
 def test_edit_unknown_field_and_profile(board):
     conn, p = board
     with transaction(conn):

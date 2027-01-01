@@ -1,5 +1,6 @@
 """The init use case (plan/use_cases/init): hub creation, ready marking and every refusal, on real git."""
 import dataclasses
+from datetime import datetime
 import shutil
 import subprocess
 import tempfile
@@ -196,6 +197,41 @@ class Hub(unittest.TestCase):
         self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
         self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
+
+    @staticmethod
+    def _off_now():
+        """Local hours off at any hour: <yesterday>-<tomorrow> 00:00-24:00."""
+        days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        today = datetime.now().weekday()
+        return f"{days[(today - 1) % 7]}-{days[(today + 1) % 7]} 00:00-24:00"
+
+    def test_init_goes_on_when_the_only_low_engineer_is_in_its_off_hours(self):
+        # Catches: init refusing a plan whose only low engineer comes back from its off hours by itself.
+        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", self._off_now())
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
+
+    def test_init_refuses_when_the_only_low_engineer_is_off_by_hand(self):
+        # Catches: init going on when the only low engineer was turned off by hand inside its off hours.
+        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", self._off_now(),
+                        "--disable")
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
+        self.assertIn("engineer-low: off", str(ctx.exception))
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
+
+    def test_init_refuses_when_the_off_hours_low_engineer_is_on_a_disabled_account(self):
+        # Catches: init going on when the account of an off-hours profile is turned off (Task 4 gives the
+        # account's reason first, so the stop must stay a refusal).
+        add_account(self.root, "B", "tok-B", "--kind", "subscription")
+        self.board.call("squad-config", "profile", "edit", "engineer-low", "--account", "A",
+                        "--off-hours", self._off_now())
+        self.board.call("squad-config", "account", "edit", "A", "--disable")
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn("cannot run Task OMI-2:", str(ctx.exception))
+        self.assertIn("engineer-low: account off", str(ctx.exception))
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
 
     def test_init_pushes_new_host_commits(self):
         init(self._ports(), self.sq, "docs/plans/p.md")

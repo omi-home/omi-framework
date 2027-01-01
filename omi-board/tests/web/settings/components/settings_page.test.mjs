@@ -27,3 +27,15 @@ test("All models ticks the whole list in the wizard and in the Edit dialog, and 
   assert.match(source, /t\.id === "a-all"/);
   assert.match(source, /t\.id === "w-all"/);
 });
+
+test("profile dialog fills and saves off hours, and stays open on a server refusal", async () => {
+  // Catches: the field not filled on edit, off hours dropped on save, or a refusal closing the dialog.
+  const source = await fs.readFile(new URL("../../../../scripts/omi_board/web/settings/components/settings_page.js", import.meta.url), "utf8");
+  assert.match(source, /\$\("#p-offh"\)\.value = p\?\.off_hours \|\| "";/);
+  assert.match(source, /off_hours: \$\("#p-offh"\)\.value\.trim\(\) \|\| null/);
+  const save = source.slice(source.indexOf("async function saveProfilePage"), source.indexOf("let savedTimer"));
+  const catchStart = save.indexOf("catch (e)");
+  const catchPart = save.slice(catchStart, save.indexOf("\n", catchStart));
+  assert.match(catchPart, /\$\("#p-err"\)\.textContent = e\.message; return;/);
+  assert.doesNotMatch(catchPart, /close\(/);
+});

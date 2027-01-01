@@ -36,7 +36,7 @@ function draw() {
   if (!host || !data) return;
   const now = Date.now(), c = tabCounts(data);
   const panels = { prov: providersPanel(ctx()), acc: accountsPanel(now, ctx()), har: harnessesPanel(ctx()), squad: squadPanel(data.settings, ctx()),
-    prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div></header>${profilesBoard(data, ctx())}</section>` };
+    prof: `<section class="box"><header><div><h2>Profiles</h2><span class="sub">each task runs on the first profile of its level that can run</span></div></header>${profilesBoard(data, ctx(), now)}</section>` };
   host.innerHTML = `<div class="set-wrap"><div class="col">
     <div class="tabs" role="tablist" aria-label="Settings sections">${TABS.map(([id, l]) => `<button role="tab" id="t-${id}" aria-controls="${TAB_PANEL_ID(id)}" aria-selected="${id === tab}" tabindex="${id === tab ? 0 : -1}" data-tab="${id}">${l}${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]] != null ? ` <span class="n">${c[{ prov: "providers", acc: "accounts", har: "harnesses", prof: "profiles" }[id]]}</span>` : ""}</button>`).join("")}</div>
     ${TABS.map(([id]) => `<section role="tabpanel" id="${TAB_PANEL_ID(id)}" aria-labelledby="t-${id}" ${id === tab ? "" : "hidden"}>${panels[id]}</section>`).join("")}
@@ -224,6 +224,7 @@ function openProfile(p, level) {
   editingProf = p || null;
   $("#dlg-prof-t").textContent = p ? `Edit ${p.name}` : "Add profile";
   $("#p-name").value = p?.name || ""; $("#p-role").value = p?.role || "engineer"; $("#p-lv").value = p?.level || level || "medium";
+  $("#p-offh").value = p?.off_hours || "";
   $("#p-h").innerHTML = harnessOptions(data.harnesses).map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
   $("#p-h").value = p?.harness || "claudecode";
   fillEfforts(p?.effort); fillPins(p?.account); fillModels(p?.model);
@@ -231,7 +232,7 @@ function openProfile(p, level) {
 }
 
 async function saveProfilePage() {
-  const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, level: $("#p-lv").value, account: $("#p-acc").value || null };
+  const v = { name: $("#p-name").value.trim(), role: $("#p-role").value, harness: $("#p-h").value, model: $("#p-model").value, effort: $("#p-eff").value, level: $("#p-lv").value, off_hours: $("#p-offh").value.trim() || null, account: $("#p-acc").value || null };
   try { await applyShow(await saveProfileAction(v, { editingName: editingProf?.name || null })); }
   catch (e) { $("#p-err").textContent = e.message; return; }
   $("#dlg-prof").close(); flashName = v.name; draw(); toast("Saved");

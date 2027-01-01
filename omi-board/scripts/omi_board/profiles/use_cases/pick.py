@@ -1,10 +1,11 @@
 """pick / pick_for: the account (and profile) a run uses now."""
 from ..domain.defaults import ROLES
+from ..domain.off_hours import off_until, until_label
 from ..domain.picking import answer, order, resting
 from ..ports import Ports
 from ...items.domain.catalog import LEVELS
 from ...shared.domain.errors import BoardError
-from ...shared.domain.stamps import utc_stamp
+from ...shared.domain.stamps import parse_stamp, utc_stamp
 
 
 def _ready_subscriptions(p: Ports, now: str) -> list:
@@ -25,7 +26,7 @@ def pick(p: Ports, profile: str, now: str, threshold_usage: dict[str, float] | N
     """The account a run of `profile` uses now. Pinned → that account. Unpinned → the first ready enabled
     subscription with a secret, ordered by account_pick, skipping those at or above quota_threshold while
     one is below (unknown usage counts as below); accounts in `low` come last. Nothing ready →
-    BoardError("quota: ...")."""
+    BoardError("quota: ..."). Off hours are ignored: a fix round and `run --profile` go on inside them."""
     found = next((x for x in p.profiles.all_profiles() if x["name"] == profile), None)
     if found is None:
         raise BoardError(f"unknown profile '{profile}'")
@@ -57,13 +58,15 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
     """The profile and account a `role` run of a `level` task uses now: the profiles of role + level by position,
     the first that can run on an account below quota_threshold; when none is below, the first that can run at all;
     accounts ordered by account_pick, those in `low` after every other runnable one. Profiles in `exclude` are
-    passed by (skipped in this step).
+    passed by (skipped in this step), as are profiles inside their off hours (`off hours until <time>`), after the
+    skipped, off and account reasons. `pick` ignores off hours.
     None → BoardError("quota: no <role> profile of level <level> can run; <name>: <why>; ...")."""
     if role not in ROLES:
         raise BoardError(f"role '{role}' must be one of {', '.join(ROLES)}")
     if level not in LEVELS:
         raise BoardError(f"level '{level}' must be low, medium or high")
     now = utc_stamp(now)
+    local = parse_stamp(now).astimezone()
     subscriptions = _ready_subscriptions(p, now)
     with_secret = [] if subscriptions else [a for a in p.accounts.subscription_accounts() if a["secret"] is not None]
     # every subscription rests: say until when, so the task waits for one instead of stopping as infra
@@ -82,6 +85,8 @@ def pick_for(p: Ports, role: str, level: str, now: str, threshold_usage: dict[st
             reason = ("account off" if not account["enabled"] else "no secret" if account["secret"] is None
                       else f"resting until {account['resting_until']}" if resting(account, now) else None)
             accounts = [] if reason else [account]
+        if accounts and (end := off_until(profile.get("off_hours"), local)) is not None:
+            accounts, reason = [], f"off hours until {until_label(end, local)}"
         if accounts:
             runnable.append((profile, accounts))
         else:

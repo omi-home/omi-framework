@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { usageBar } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 import { allModelsRow, quotaCell, historyList, KEYS, PICK_MODES, REFRESH_PRESETS, stepper, refreshSeg, thresholdSlider, squadHelp, levelBadge, TABS, TAB_PANEL_ID, DIALOGS, accountsPanel, harnessesPanel, providersPanel, squadPanel } from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
+import * as H from "../../../../scripts/omi_board/web/settings/components/settings_html.js";
 
 test("historyList keeps the newest 20, escapes, and has an empty state", () => {
   const now = Date.parse("2026-12-09T10:00:00Z");
@@ -178,4 +179,65 @@ test("the All models row is there only with models, and carries its id", () => {
   // Catches: an All models row drawn over an empty model list.
   assert.equal(allModelsRow("a-all", []), "");
   assert.match(allModelsRow("a-all", [{ n: "m", on: true }]), /<input type="checkbox" id="a-all">/);
+});
+
+const hmOf = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const baseProf = (o = {}) => ({ name: "p1", role: "engineer", level: "medium", position: 1, harness: "claudecode",
+  model: "sonnet", effort: "medium", account: null, enabled: true, ...o });
+function cardOf(p, now = Date.now()) {
+  const data = { ...renderData, profiles: [p] };
+  const html = H.profilesBoard(data, { data, flashName: null }, now);
+  return html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
+}
+const chipsOf = (card) => {
+  const start = card.indexOf('<div class="chips">'), end = card.indexOf("</div>", start);
+  return [...card.slice(start, end).matchAll(/<span class="chip[^"]*"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]);
+};
+
+test("a profile in its off hours gets a trailing warn chip and its hours in the foot", () => {
+  const now = Date.now(), until = new Date(now + 3600e3);
+  const p = baseProf({ off_hours: "mon-fri 08:00-11:00,13:00-17:00", off_until: until.toISOString() });
+  const data = { ...renderData, profiles: [p] };
+  const html = H.profilesBoard(data, { data, flashName: null }, now);
+  const card = html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
+  assert.match(html, /aria-label="medium profiles"/);
+  assert.match(card, /<span class="pos">1<\/span>/);
+  assert.match(card, /data-pmv="p1" data-d="-1"/);
+  assert.match(card, /data-pmv="p1" data-d="1"/);
+  assert.equal(chipsOf(card).at(-1), `off until ${hmOf(until)}`);
+  assert.match(card, new RegExp(`<span class="chip dot" style="--c:var\\(--st-progress\\)">off until ${hmOf(until)}</span></div>`));
+  assert.ok(card.includes('<div class="foot"><span>Off hours Mon-Fri 08:00-11:00, 13:00-17:00</span><span class="sp">Use '));
+});
+
+test("no off-until chip when the stamp is past, null or missing", () => {
+  const now = Date.now();
+  for (const off_until of [new Date(now - 3600e3).toISOString(), null, undefined]) {
+    const p = baseProf({ off_hours: "mon-fri 08:00-11:00,13:00-17:00", ...(off_until === undefined ? {} : { off_until }) });
+    const card = cardOf(p, now);
+    assert.ok(!chipsOf(card).some((c) => c.startsWith("off until")), String(off_until));
+    assert.ok(!card.includes("off until"));
+  }
+});
+
+test("a profile turned off shows the off chip, no off-until chip, and still shows its hours", () => {
+  const now = Date.now(), until = new Date(now + 3600e3);
+  const card = cardOf(baseProf({ enabled: false, off_hours: "mon-fri 08:00-11:00,13:00-17:00", off_until: until.toISOString() }), now);
+  assert.equal(chipsOf(card).at(-1), "off");
+  assert.ok(!card.includes("off until"));
+  assert.ok(card.includes('<div class="foot"><span>Off hours Mon-Fri 08:00-11:00, 13:00-17:00</span><span class="sp">Use '));
+});
+
+test("a profile without off hours renders its card exactly as before", () => {
+  assert.equal(cardOf(baseProf()), `<article class="card  "><div class="top"><span class="pos">1</span><div class="title"><b>p1</b></div>
+    <div class="acts"><button class="icon-btn" aria-label="Move p1 up" data-pmv="p1" data-d="-1" disabled><svg class="i" viewBox="0 0 24 24" ><path d="m6 15 6-6 6 6"/></svg></button><button class="icon-btn" aria-label="Move p1 down" data-pmv="p1" data-d="1" disabled><svg class="i" viewBox="0 0 24 24" ><path d="m6 9 6 6 6-6"/></svg></button><button class="icon-btn" aria-label="Edit p1" data-ep="p1"><svg class="i" viewBox="0 0 24 24" ><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button class="icon-btn del" aria-label="Delete p1" data-del="profile" data-name="p1"><svg class="i" viewBox="0 0 24 24" ><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button></div></div><div class="chips"><span class="chip" style="--c:var(--accent)">engineer</span><span class="chip" style="--c:var(--st-done)">Claude Code</span><span class="chip" style="--c:var(--text-muted)">sonnet</span><span class="chip" style="--c:var(--text-muted)">effort medium</span><span class="chip" style="--c:var(--st-progress)">any subscription</span><span class="chip" style="--c:var(--text-muted)">subscription</span></div>
+    <div class="foot"><span class="sp">Use <label class="sw" title="On: the squad may pick it"><input type="checkbox" role="switch" aria-label="Use p1" data-pen="p1" checked><span class="k"></span></label></span></div></article>`);
+});
+
+test("profile dialog has the Off hours field after Level and Effort", () => {
+  const field = '<div class="field full"><label for="p-offh">Off hours</label><input id="p-offh" autocomplete="off" placeholder="mon-fri 08:00-11:00,13:00-17:00"><span class="hint">local time; new work goes to the next profile of the level; empty: never off</span></div>';
+  assert.ok(H.DIALOGS.includes(field));
+  const start = H.DIALOGS.indexOf('<dialog id="dlg-prof"');
+  const prof = H.DIALOGS.slice(start, H.DIALOGS.indexOf("</dialog>", start));
+  assert.ok(prof.indexOf('for="p-eff"') < prof.indexOf('for="p-offh"'));
+  assert.ok(prof.indexOf('for="p-offh"') < prof.indexOf('for="p-acc"'));
 });

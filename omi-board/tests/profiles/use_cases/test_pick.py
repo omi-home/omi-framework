@@ -1,8 +1,12 @@
 """omi_board.profiles.use_cases.pick: the account a run uses, pinned or by role + level."""
 import json
+import os
 import tempfile
+import time
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from helpers import make_root
 
@@ -16,10 +20,12 @@ from omi_board.profiles.use_cases.add_profile import add_profile
 from omi_board.profiles.use_cases.edit_profile import edit_profile
 from omi_board.profiles.use_cases.move_profile import move_profile
 from omi_board.profiles.use_cases.pick import pick, pick_for
+from omi_board.profiles.use_cases.remove_profile import remove_profile
 from omi_board.runs.use_cases.record_run import start_run
 from omi_board.settings.use_cases.set_setting import set_setting
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.domain.stamps import stamp
 
 NOW = "2026-12-07T10:00:00Z"
 PAST = "2026-12-07T09:00:00Z"
@@ -27,6 +33,11 @@ LATER = "2026-12-07T12:00:00Z"
 LATEST = "2026-12-07T15:00:00Z"
 LATER_STORED = "2026-12-07T12:00:00.000Z"
 SECRET = "sk-abc12345"
+OFF_HOURS = "mon 08:00-11:00"
+
+
+def local_stamp(hour, minute=0):
+    return stamp(datetime(2027, 1, 4, hour, minute).astimezone())
 
 
 class Pick(unittest.TestCase):
@@ -391,6 +402,148 @@ class Pick(unittest.TestCase):
         self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low=None)["profile"], "p1")
         self.accounts(edit_account, "other", "t", enabled=False)
         self.assertEqual(pick_for(self.p, "engineer", "low", NOW, low={"huy"})["profile"], "p1")
+
+    def test_pick_for_passes_by_off_hours_until_they_end(self):
+        # Catches: a profile inside its off hours taking new work, or still passed by after they end.
+        self.sub("A")
+        self.sub("B")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", account="A", level="low", off_hours=OFF_HOURS)
+        self.profiles(move_profile, "a", 1, "t")
+        self.profiles(add_profile, "b", "engineer", "sonnet", "low", "t", account="B", level="low")
+        self.profiles(move_profile, "b", 2, "t")
+        now, later = local_stamp(9), local_stamp(11, 1)
+        self.assertEqual(pick_for(self.p, "engineer", "low", now)["profile"], "b")
+        self.assertEqual(pick_for(self.p, "engineer", "low", later)["profile"], "a")
+        self.profiles(edit_profile, "a", "t", off_hours=None)
+        self.assertEqual(pick_for(self.p, "engineer", "low", now)["profile"], "a")
+
+    def test_pick_for_off_hours_beat_lower_usage_and_least_used(self):
+        # Catches: quota use or account_pick handing the task back to a profile inside its off hours.
+        self._two_profiles()
+        self.profiles(edit_profile, "engineer", "t", enabled=False)
+        self.profiles(edit_profile, "pa", "t", off_hours=OFF_HOURS)
+        now = local_stamp(9)
+        self.settings(set_setting, "quota_threshold", 20, "t")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", now, {"A": 0.10, "B": 0.30})["profile"], "pb")
+        self.settings(set_setting, "account_pick", "least_used", "t")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", now, {"A": 0.10, "B": 0.30})["profile"], "pb")
+        self.profiles(edit_profile, "pa", "t", off_hours=None)
+        self.assertEqual(pick_for(self.p, "engineer", "medium", now, {"A": 0.10, "B": 0.30})["profile"], "pa")
+
+    def test_pick_for_only_profile_in_off_hours_names_until(self):
+        # Catches: a quota stop that does not say which profile is off and when it is back.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", local_stamp(9))
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: off hours until 11:00")
+
+    def test_pick_for_off_hours_reason_before_resting_account(self):
+        # Catches: the off-hours reason being replaced by another profile's account reason, or ordered after it.
+        self.sub("A")
+        self.api("rest")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        self.profiles(move_profile, "a", 1, "t")
+        self.profiles(add_profile, "b", "engineer", "m", "low", "t", account="rest", level="low")
+        self.profiles(move_profile, "b", 2, "t")
+        self.accounts(rest_account, "rest", local_stamp(12), "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", local_stamp(9))
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: off hours until 11:00"
+                         f"; b: resting until {local_stamp(12)}")
+
+    def test_pick_for_exclude_and_off_beat_off_hours(self):
+        # Catches: skipped/off replacing the off-hours reason, or off hours replacing skipped/off.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        now = local_stamp(9)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", now, exclude=frozenset({"a"}))
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: skipped in this step")
+        self.profiles(edit_profile, "a", "t", enabled=False)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", now)
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: off")
+
+    def test_pick_for_pinned_account_reasons_beat_off_hours(self):
+        # Catches: off hours hiding why a pinned profile's account cannot run.
+        self.sub("A")
+        self.api("off")
+        self.api("nosecret")
+        self.api("rest")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "m", "low", "t", account="off", level="low", off_hours=OFF_HOURS)
+        now = local_stamp(9)
+        self.accounts(edit_account, "off", "t", enabled=False)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", now)
+        self.assertEqual(str(caught.exception), "quota: no engineer profile of level low can run; a: account off")
+        self.accounts(edit_account, "off", "t", enabled=True)
+        self.profiles(edit_profile, "a", "t", account="nosecret")
+        self.accounts(edit_account, "nosecret", "t", secret=None)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", now)
+        self.assertEqual(str(caught.exception), "quota: no engineer profile of level low can run; a: no secret")
+        self.profiles(edit_profile, "a", "t", account="rest")
+        self.accounts(rest_account, "rest", local_stamp(12), "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", now)
+        self.assertEqual(str(caught.exception),
+                         f"quota: no engineer profile of level low can run; a: resting until {local_stamp(12)}")
+
+    def test_pick_for_no_subscription_ready_beats_off_hours(self):
+        # Catches: off hours reporting for an unpinned profile with no ready subscription.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        self.accounts(edit_account, "A", "t", secret=None)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "low", local_stamp(9))
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: no subscription ready")
+
+    def test_pick_for_passes_by_reviewer_in_off_hours(self):
+        # Catches: off hours skipped only for engineers.
+        self.sub("A")
+        self.profiles(edit_profile, "reviewer", "t", off_hours=OFF_HOURS)
+        now, later = local_stamp(9), local_stamp(11, 1)
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "reviewer", "high", now)
+        self.assertEqual(str(caught.exception),
+                         "quota: no reviewer profile of level high can run; reviewer: off hours until 11:00")
+        self.profiles(add_profile, "reviewer2", "reviewer", "opus", "high", "t", level="high")
+        self.assertEqual(pick_for(self.p, "reviewer", "high", now)["profile"], "reviewer2")
+        self.assertEqual(pick_for(self.p, "reviewer", "high", later)["profile"], "reviewer")
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "no time.tzset on Windows")
+    def test_pick_for_off_hours_follows_local_zone(self):
+        # Catches: off hours judged in UTC instead of the computer's local time.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        with mock.patch.dict(os.environ, {"TZ": "XXX-7"}):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            with self.assertRaises(BoardError) as caught:
+                pick_for(self.p, "engineer", "low", "2027-01-04T02:00:00Z")
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: off hours until 11:00")
+
+    def test_pick_ignores_off_hours(self):
+        # Catches: a fix round or `run --profile` refusing a profile inside its off hours.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        picked = pick(self.p, "a", local_stamp(9))
+        self.assertEqual((picked["profile"], picked["account"]), ("a", "A"))
 
 
 if __name__ == "__main__":

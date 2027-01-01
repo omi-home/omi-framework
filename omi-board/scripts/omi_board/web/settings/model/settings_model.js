@@ -29,6 +29,15 @@ const dayHm = (ms, nowMs) => {
   return `${d.toLocaleDateString("en", { month: "short", day: "numeric" })} ${hm(ms)}`;
 };
 
+export const offHoursText = (value) => value
+  ? value.replace(/\b(mon|tue|wed|thu|fri|sat|sun|daily)/gi, (d) => d[0].toUpperCase() + d.slice(1)).replace(/,\s*/g, ", ")
+  : "";
+
+export function offUntil(p, nowMs) {
+  const until = p.off_until ? Date.parse(p.off_until) : NaN;
+  return p.enabled !== false && until > nowMs ? `off until ${dayHm(until, nowMs)}` : "";
+}
+
 export function accountStatus(a, nowMs) {
   if (!a.has_secret) return { label: "key missing", tone: "bad" };
   if (!a.enabled) return { label: "off", tone: "off" };

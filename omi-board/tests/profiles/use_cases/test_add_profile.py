@@ -171,6 +171,21 @@ def test_add_profile_checks_only_the_new_profile(board):
     assert created["name"] == "mine" and created["model"] == "haiku"
 
 
+def test_add_profile_normalises_off_hours(board):
+    conn, p = board
+    with transaction(conn):
+        created = add_profile(p, "p", "engineer", "haiku", "low", "t", off_hours="Mon-Fri 8:00-11:00")
+    assert created["off_hours"] == "mon-fri 08:00-11:00"
+    assert next(x for x in p.profiles.all_profiles() if x["name"] == "engineer")["off_hours"] is None
+
+
+def test_add_profile_invalid_off_hours_stores_nothing(board):
+    conn, p = board
+    with pytest.raises(BoardError, match="must end after it starts"):
+        add_profile(p, "p", "engineer", "haiku", "low", "t", off_hours="mon-fri 11:00-08:00")
+    assert conn.execute("SELECT count(*) FROM profiles").fetchone()[0] == 0
+
+
 def test_add_profile_shape_error_before_unknown_account(board):
     # Catches: an unknown pinned account reported before the profile's own shape (role) error.
     conn, p = board

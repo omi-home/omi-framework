@@ -1,6 +1,6 @@
 // Settings markup: every HTML builder for the Settings page (pure string functions over the show payload).
 import { esc } from "../../shared/model/html.js";
-import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, profileColumns, providerOf, quotaView } from "../model/settings_model.js";
+import { PROTOCOLS, HARNESS_LABELS, API_GROUPS, TONE, accountChips, accountStatus, accountsByProvider, ago, costLabel, groupProfiles, groupWarning, harnessEntries, isOff, offHoursText, offUntil, profileColumns, providerOf, quotaView } from "../model/settings_model.js";
 import { quotaRows } from "./quota_rows.js";
 
 const I = (d, extra = "") => `<svg class="i" viewBox="0 0 24 24" ${extra}><path d="${d}"/></svg>`;
@@ -171,25 +171,28 @@ export function historyList(history, nowMs) {
   return `<ul class="hist">${rows || '<li class="faint">No changes yet</li>'}</ul>`;
 }
 
-function profileCard(p, same, accounts, off, ctx) {
+function profileCard(p, same, accounts, off, ctx, nowMs) {
   const i = same.indexOf(p), n = esc(p.name), h = ctx.data.harnesses[p.harness];
+  const until = offUntil(p, nowMs);
   const chips = [{ label: p.role, tone: p.role === "engineer" ? "accent" : "violet" }, { label: HARNESS_LABELS[p.harness] || p.harness, tone: "ok" },
     { label: p.model, tone: "muted" }, { label: h && !h.efforts.length ? "effort —" : `effort ${p.effort}`, tone: "muted" },
     p.account ? { label: p.account, tone: "accent" } : { label: "any subscription", tone: "warn" },
     { label: costLabel(p, accounts), tone: "muted" },
-    ...(off ? [p.enabled === false ? { label: "off", tone: "muted", dot: true } : { label: "account off", tone: "bad", dot: true }] : [])];
+    ...(off ? [p.enabled === false ? { label: "off", tone: "muted", dot: true } : { label: "account off", tone: "bad", dot: true }] : []),
+    ...(until ? [{ label: until, tone: "warn", dot: true }] : [])];
   const move = off ? "" : `<button class="icon-btn" aria-label="Move ${n} up" data-pmv="${n}" data-d="-1" ${i === 0 ? "disabled" : ""}>${ICON.up}</button><button class="icon-btn" aria-label="Move ${n} down" data-pmv="${n}" data-d="1" ${i === same.length - 1 ? "disabled" : ""}>${ICON.down}</button>`;
+  const hours = p.off_hours ? `<span>Off hours ${esc(offHoursText(p.off_hours))}</span>` : "";
   return `<article class="card ${off ? "off" : ""} ${ctx.flashName === p.name ? "flash" : ""}"><div class="top"><span class="pos">${off ? "–" : i + 1}</span><div class="title"><b>${n}</b></div>
     <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}
-    <div class="foot"><span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
+    <div class="foot">${hours}<span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
 }
-export function profilesBoard(data, ctx) {
+export function profilesBoard(data, ctx, nowMs = Date.now()) {
   const groups = groupProfiles(data.profiles, data.accounts);
   return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);
     const same = (p) => group.profiles.filter((x) => x.role === p.role && !isOff(x, data.accounts));
-    const cards = on.map((p) => profileCard(p, same(p), data.accounts, false, ctx)).join("")
-      + (off.length ? `<div class="divider">off</div>${off.map((p) => profileCard(p, [], data.accounts, true, ctx)).join("")}` : "");
+    const cards = on.map((p) => profileCard(p, same(p), data.accounts, false, ctx, nowMs)).join("")
+      + (off.length ? `<div class="divider">off</div>${off.map((p) => profileCard(p, [], data.accounts, true, ctx, nowMs)).join("")}` : "");
     return `<section class="pcol" aria-label="${level} profiles"><header>${levelBadge(level)}<span class="sp"><button class="btn sm" data-addp="${level}" aria-label="Add ${level} profile">${ICON.plus}Add</button></span></header>
       ${warn ? `<div class="warn">${ICON.info}<span>${esc(warn)}</span></div>` : ""}<div class="cards">${cards}</div></section>`;
   }).join("")}</div>`;
@@ -218,6 +221,7 @@ export const DIALOGS = `
   <div class="field"><label for="p-h">Harness</label><select id="p-h"></select></div>
   <div class="field"><label for="p-lv">Level</label><select id="p-lv"><option>low</option><option selected>medium</option><option>high</option></select><span class="hint">tasks of this level may run on it</span></div>
   <div class="field"><label for="p-eff">Effort</label><select id="p-eff">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option>${e}</option>`).join("")}</select></div>
+  <div class="field full"><label for="p-offh">Off hours</label><input id="p-offh" autocomplete="off" placeholder="mon-fri 08:00-11:00,13:00-17:00"><span class="hint">local time; new work goes to the next profile of the level; empty: never off</span></div>
   <div class="field full"><label for="p-acc">Account</label><select id="p-acc"></select><span class="hint">“Any subscription” fails over between subscriptions. Pinned: waits when that account rests.</span></div>
   <div class="field full"><label for="p-model">Model</label><select id="p-model"></select><span class="hint">models on the chosen account; unpinned: models every enabled subscription has</span></div>
   <p class="err" id="p-err" role="alert"></p></div>

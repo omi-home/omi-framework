@@ -1,3 +1,13 @@
+## 0.30.0 (2027-01-01)
+
+### Features
+
+- say when a profile is back from its off hours and how to run now
+
+### Other
+
+- (F-349) share the group/sub-task recheck set-up
+
 ## 0.29.0 (2027-01-01)
 
 ### Features

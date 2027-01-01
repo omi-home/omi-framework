@@ -156,7 +156,7 @@ class ImportSetting(unittest.TestCase):
         self.assertEqual(code, 0, err)
         profiles = run_cli_json(self.root, "squad-config", "show")["profiles"]
         default = next(p for p in DEFAULT_PROFILES if p["name"] == "engineer-deep")
-        self.assertIn(default, profiles)
+        self.assertIn({**default, "off_until": None}, profiles)
 
     def test_import_setting_levels(self):
         # Catches: imported profiles without the level omi-squad picks them by, or no medium reviewer.

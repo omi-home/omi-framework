@@ -1,3 +1,21 @@
+## 0.29.0 (2027-01-01)
+
+### Features
+
+- show and edit a profile's off hours in Settings
+- pass by a profile in its off hours
+- set a profile's off hours by command and web route
+- keep off hours on a profile
+- read the off hours of a profile
+
+### Fixes
+
+- quote off-hours rules as given and cover malformed parts
+
+### Other
+
+- cover off hours in a fixed non-UTC zone
+
 ## 0.28.0 (2027-01-01)
 
 ### Features

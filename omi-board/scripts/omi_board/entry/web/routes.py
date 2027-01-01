@@ -23,7 +23,7 @@ def _is_str_list(value) -> bool:
 _TYPES = {
     **dict.fromkeys(("kind", "role", "model", "effort", "level"), ("a string", lambda v: isinstance(v, str))),
     **dict.fromkeys(("protocol", "auth_header", "base_url", "secret", "account", "harness", "fast", "quota_source",
-                     "quota_url"),
+                     "quota_url", "off_hours"),
                     ("a string or null", lambda v: v is None or isinstance(v, str))),
     # A "/" would make the name unreachable by the /api/settings/<entity>/<name> routes.
     "name": ("a string without '/'", lambda v: isinstance(v, str) and "/" not in v),
@@ -59,7 +59,7 @@ def _fields(body: dict, allowed: set, required: tuple = ()) -> dict:
 _ACCOUNT_ADD = {"protocol", "auth_header", "base_url", "secret", "prices", "quota_source", "min_balance", "quota_url"}
 _ACCOUNT_EDIT = {"secret", "base_url", "protocol", "auth_header", "enabled", "prices", "rename", "quota_source",
                  "min_balance", "quota_url"}
-_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "level", "enabled"}
+_PROFILE_EDIT = {"role", "harness", "model", "effort", "account", "rename", "level", "enabled", "off_hours"}
 
 
 def _models(conn, body, name):
@@ -96,7 +96,7 @@ _ROUTES = [
     ("PUT", r"/api/settings/account/([^/]+)/models", _models),
     ("POST", r"/api/settings/profile",
      lambda conn, body: add_profile_case(
-         wiring.profiles_ports(conn), actor=ACTOR, **_fields(body, {"harness", "account", "level"}, ("name", "role", "model", "effort")))),
+         wiring.profiles_ports(conn), actor=ACTOR, **_fields(body, {"harness", "account", "level", "off_hours"}, ("name", "role", "model", "effort")))),
     ("PUT", r"/api/settings/profile/([^/]+)",
      lambda conn, body, name: edit_profile_case(wiring.profiles_ports(conn), name, ACTOR, **_fields(body, _PROFILE_EDIT))),
     ("PUT", r"/api/settings/profile/([^/]+)/position",

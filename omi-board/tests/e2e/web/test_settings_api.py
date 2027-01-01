@@ -162,6 +162,25 @@ class SettingsApi(unittest.TestCase):
         status, data = self.write("PUT", "/api/settings/profile/engineer", {"enabled": True})
         self.assertTrue(next(p for p in data["profiles"] if p["name"] == "engineer")["enabled"])
 
+    def test_profile_off_hours_route(self):
+        # Catches: off_hours refused as an unknown field on profile writes, or a wrong type reaching the use case.
+        off = "mon-fri 08:00-11:00,13:00-17:00"
+        status, data = self.write("POST", "/api/settings/profile",
+                                  {"name": "p", "role": "engineer", "model": "sonnet", "effort": "low",
+                                   "off_hours": off})
+        self.assertEqual(status, 200, data)
+        p = next(p for p in data["profiles"] if p["name"] == "p")
+        self.assertEqual(p["off_hours"], off)
+        self.assertIn("off_until", p)
+        status, data = self.write("PUT", "/api/settings/profile/p", {"off_hours": "sat 9:00-10:00"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(next(p for p in data["profiles"] if p["name"] == "p")["off_hours"], "sat 09:00-10:00")
+        status, data = self.write("PUT", "/api/settings/profile/p", {"off_hours": None})
+        self.assertEqual(status, 200, data)
+        self.assertIsNone(next(p for p in data["profiles"] if p["name"] == "p")["off_hours"])
+        status, data = self.write("PUT", "/api/settings/profile/p", {"off_hours": 5})
+        self.assertEqual((status, data), (400, {"error": "field off_hours must be a string or null"}))
+
     def test_setting_priority_profile_routes(self):
         # Catches: a listed route missing from the table.
         status, data = self.write("PUT", "/api/settings/setting/max_parallel", {"value": 3})
