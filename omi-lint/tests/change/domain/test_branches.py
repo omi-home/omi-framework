@@ -45,6 +45,20 @@ class NewBranches(unittest.TestCase):
         # Catches: a file ast cannot parse crashing the whole change check.
         self.assertEqual(new_branches("def f(:\n", [1]), [])
 
+    def test_deeply_nested_expression(self):
+        # Catches: a deep expression exhausting recursion before the branch below it is read.
+        text = ('x = ' + ' + '.join(['"a"'] * 1100) + '\n'
+                'if x:\n'
+                '    raise ValueError(x)\n')
+        self.assertEqual(new_branches(text, [1, 2, 3]), [Branch(2, 3, "refusal")])
+
+    def test_parse_recursion_error(self):
+        # Catches: ast.parse raising RecursionError on very deep source crashing the check.
+        text = ('x = ' + '-' * 5000 + '1\n'
+                'if x:\n'
+                '    raise ValueError(x)\n')
+        self.assertEqual(new_branches(text, [1, 2, 3]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

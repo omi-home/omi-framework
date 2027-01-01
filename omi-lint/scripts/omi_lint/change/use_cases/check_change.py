@@ -107,8 +107,6 @@ def _unproven(task: LintTask, source: ChangeSource, changed: list[str], diff: st
         if not path.endswith(".py") or is_test_file(path):
             continue
         text = source.head_text(path)
-        if not text:
-            continue
         for branch in new_branches(text, added.get(path, [])):
             if any(path in files and any(first <= branch.last and last >= branch.first
                                          for first, last in spans)

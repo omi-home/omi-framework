@@ -470,7 +470,7 @@ class UnprovenBranches(unittest.TestCase):
     def test_changed_body_line_below_an_old_if(self):
         # Catches: a body edit under an old `if` naming that branch again.
         source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
-                                  diff=added_diff("p/a.py", 5, 1), tests={"test_one"})
+                                  diff=added_diff("p/a.py", 4, 1), tests={"test_one"})
         result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
         self.assertEqual(result.unproven, [])
 

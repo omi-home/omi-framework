@@ -57,10 +57,10 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   removes it from `"change"`. Lost tests, assertions and `shortcut:` markers are never
   excused. Both kinds of excused violation appear in the JSON key `"ruled"`; the exit code is 1
   only for violations not in `"ruled"`. `linters` runs the project's own commands (`apps[].lint`): each
-   one of an app of the repo that the change touches, or, when it has `paths`, that changes under
-   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
-   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
-   `omi-lint.py check --task` runs them, after the other rules.
+  one of an app of the repo that the change touches, or, when it has `paths`, that changes under
+  one of them; a path under two apps belongs to the deepest one. The command runs in the app's
+  folder, its output goes to stderr, and an exit other than 0 is a violation. Only
+  `omi-lint.py check --task` runs them, after the other rules.
 - Beside `"clean"`, `check --task FILE` JSON carries `"unproven"`: the new `if`/`elif` refusal or
   `except` branches of changed Python files (not test files) that no `Proof:` line covers, as
   `{"rule": "unproven-branch", "path", "line", "problem", "fix"}` dicts. They are not in `"change"`,
