@@ -8,6 +8,7 @@ from ...shared.adapters.sqlite.backup import backup
 from ...shared.adapters.sqlite.connection import open_board
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
+from ...shared.domain.task_number import join
 from .. import wiring
 from .args import _file_arg, _nullable, _read_text
 from .output import _changed, _keys_out, _show_text, _table
@@ -123,10 +124,10 @@ def _cmd_move(args, conn, root):
 def _still_in_plan(root, rows):
     warnings = []
     for row in rows:
-        number = row["plan_task_number"] or 0
         plan = row["plan_path"]
-        if number <= 0 or not plan:
+        if row["plan_task_number"] is None or not plan:
             continue
+        number = join(row["plan_task_number"], row["plan_sub_number"])
         path = root / plan
         try:
             parsed = parse_plan(path.read_text(encoding="utf-8", errors="replace"), plan)

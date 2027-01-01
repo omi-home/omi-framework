@@ -235,5 +235,65 @@ class RepoAndFilesGuards(unittest.TestCase):
                     self.fail(str(exc))
 
 
+class SubTasks(unittest.TestCase):
+    GROUP = ("### Task 5: Group\n\n**Files:**\n- Modify: `common.py`\n"
+             "**Depends:** Task 4 · **Risk:** medium · **Level:** medium\n\n"
+             "The common introduction.\n\n"
+             "### Task 5.1: First part\n\n**Files:**\n- Modify: `a.py`\n"
+             "**Depends:** Task 1 · **Risk:** low · **Level:** low\n\n"
+             "### Task 5.2: Second part\n\n**Files:**\n- Modify: `b.py`\n"
+             "**Depends:** Task 3, Task 4 · **Risk:** low · **Level:** low\n\n"
+             "### Task 6: After\n\n**Files:**\n- Modify: `c.py`\n"
+             "**Depends:** Task 5 · **Risk:** low · **Level:** low\n")
+
+    def test_sub_tasks_are_tasks_of_their_own(self):
+        plan = parse_plan(self.GROUP)
+        self.assertEqual([t["number"] for t in plan["tasks"]], [5, "5.1", "5.2", 6])
+        self.assertEqual([type(t["number"]) for t in plan["tasks"]], [int, str, str, int])
+        self.assertEqual([t["group"] for t in plan["tasks"]], [True, False, False, False])
+        group, first, second, after = plan["tasks"]
+        self.assertIn("The common introduction.", group["body"])
+        self.assertEqual((group["files"], group["run_only"], group["unaffected"]), ([], [], []))
+        self.assertEqual(first["files"], [("modify", "a.py")])
+        self.assertEqual(second["files"], [("modify", "b.py")])
+        self.assertEqual(first["depends"], [1])
+        self.assertEqual(second["depends"], [3, 4])
+        self.assertEqual(after["depends"], [5])
+
+    def test_a_sub_task_gets_the_design_of_its_group(self):
+        text = ("### Task 5: Group\n**Design:** `docs/design/group.html`\n\n"
+                "### Task 5.1: First\n**Design:** `docs/design/first.html`\n\n"
+                "### Task 5.2: Second\nNo design here.\n")
+        tasks = parse_plan(text)["tasks"]
+        self.assertEqual([t["design"] for t in tasks],
+                         ["docs/design/group.html", "docs/design/first.html", "docs/design/group.html"])
+
+    def test_depends_on_sub_tasks(self):
+        cases = [
+            ("Task 5.1", ["5.1"]),
+            ("Task 5.1, Task 5.3", ["5.1", "5.3"]),
+            ("Task 5.1-5.3", ["5.1", "5.2", "5.3"]),
+            ("Task 1-3", [1, 2, 3]),
+        ]
+        for depends, expected in cases:
+            with self.subTest(depends=depends):
+                text = f"### Task 6: After\n\n**Depends:** {depends}\n"
+                self.assertEqual(parse_plan(text)["tasks"][0]["depends"], expected)
+        with self.assertRaisesRegex(BoardError, r"Depends: 'Task 4-5\.2' is no range: name each task"):
+            parse_plan("### Task 6: After\n\n**Depends:** Task 4-5.2\n")
+
+    def test_a_sub_task_without_its_group(self):
+        with self.assertRaisesRegex(BoardError, r"^Task 5\.1: the plan has no Task 5$"):
+            parse_plan("### Task 5.1: Orphan\n")
+
+    def test_a_second_level_is_refused(self):
+        with self.assertRaisesRegex(BoardError, r"^Task 5\.1\.2: only one level of sub-tasks is allowed$"):
+            parse_plan("### Task 5.1: A\n\n### Task 5.1.2: Deep\n")
+
+    def test_malformed_number_raises_with_parse_message(self):
+        with self.assertRaisesRegex(BoardError, r"^Task 5\.0: number sub-tasks 5\.1, 5\.2, and so on$"):
+            parse_plan("### Task 5.0: Bad\n")
+
+
 if __name__ == "__main__":
     unittest.main()

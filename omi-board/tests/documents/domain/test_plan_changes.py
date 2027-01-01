@@ -240,3 +240,49 @@ UNREADABLE = _edit_task(BASE, 3, "- Modify: `c.py`", "- Changed: a.py")
 def test_equal_unreadable_texts_are_empty_without_parsing():
     assert changes(UNREADABLE, UNREADABLE) == PlanChanges()
     assert not changes(UNREADABLE, UNREADABLE)
+
+
+SPLIT = """
+### Task 3.1: Third A
+
+**Files:**
+- Modify: `c.py`
+
+**Interfaces:**
+- `c()` in `c.py`
+
+- [ ] **Step 1: Do c**
+
+### Task 3.2: Third B
+
+**Files:**
+- Test: `test_c.py`
+
+**Depends:** Task 3.1
+
+**Interfaces:**
+- `test_c.py`
+
+- [ ] **Step 1: Test c**
+"""
+
+
+def test_splitting_a_task():
+    start = BASE.index("### Task 3:")
+    end = BASE.index("## Acceptance criteria")
+    group = ("### Task 3: Third\n\n**Interfaces:**\n- `c()` in `c.py`\n\n"
+             "- [ ] **Step 1: Do c**\n\n")
+    new = BASE[:start] + group + SPLIT.lstrip("\n") + "\n" + BASE[end:]
+    assert changes(BASE, new) == PlanChanges((3,), ("3.1", "3.2"), ())
+
+
+def test_task_at_a_sub_task():
+    text = ("# Plan\n\n### Task 3: Third\n\n### Task 3.1: First part\n\n"
+            "**Depends:** Task 3\n\n### Task 3.10: Tenth part\n")
+    heading = text.splitlines().index("### Task 3.1: First part") + 1
+    assert task_at(text, heading) == "3.1"
+    assert task_at(text, heading + 2) == "3.1"
+    tenth = text.splitlines().index("### Task 3.10: Tenth part") + 1
+    assert task_at(text, tenth) == "3.10"
+    malformed = text + "### Task 5.1.2: Too deep\n"
+    assert task_at(malformed, len(malformed.splitlines())) is None

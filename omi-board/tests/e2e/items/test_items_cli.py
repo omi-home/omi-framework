@@ -1014,6 +1014,21 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
 
+    def test_deleting_a_sub_task_still_in_the_plan_warns(self):
+        plan = self.root / "plan.md"
+        plan.write_text("### Task 5: Group\n\n### Task 5.1: Part\n", encoding="utf-8")
+        run_cli(self.root, "add", "task", "Part")
+        conn = sqlite3.connect(self.root / ".omi/board/board.db", isolation_level=None)
+        try:
+            conn.execute("UPDATE items SET plan_path='plan.md', plan_task_number=5, plan_sub_number=1"
+                         " WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual(code, 0, err)
+        self.assertIn("OMI-1 is still Task 5.1 of plan.md: import-plan will create it again", err)
+
     def test_delete_backup_sqlite_error_exits_1_and_deletes_nothing(self):
         run_cli(self.root, "add", "task", "T")
         run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")

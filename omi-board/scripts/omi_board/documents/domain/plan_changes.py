@@ -2,6 +2,8 @@ from dataclasses import dataclass
 import re
 
 from omi_board.plans.domain.plan_parser import _HEADING, _TASK, _unfenced, parse_plan
+from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.domain.task_number import order, parse
 
 _PART_NAMES = ("Global Constraints", "Acceptance criteria")
 _STEP_PREFIXES = ("- [ ] **Step", "- [x] **Step")
@@ -10,8 +12,8 @@ _PART_END = re.compile(r"^#{1,2} ")
 
 @dataclass(frozen=True)
 class PlanChanges:
-    tasks: tuple[int, ...] = ()
-    new_tasks: tuple[int, ...] = ()
+    tasks: tuple[int | str, ...] = ()
+    new_tasks: tuple[int | str, ...] = ()
     parts: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
@@ -59,9 +61,9 @@ def changes(old: str, new: str) -> PlanChanges:
     old_tasks = {t["number"]: t for t in parse_plan(old)["tasks"]}
     new_tasks = {t["number"]: t for t in parse_plan(new)["tasks"]}
     old_parts, new_parts = _parts(old), _parts(new)
-    tasks = [n for n in sorted(old_tasks) if n not in new_tasks]
+    tasks = [n for n in sorted(old_tasks, key=order) if n not in new_tasks]
     added = []
-    for number in sorted(new_tasks):
+    for number in sorted(new_tasks, key=order):
         if number not in old_tasks:
             added.append(number)
             continue
@@ -71,14 +73,19 @@ def changes(old: str, new: str) -> PlanChanges:
                 or _interfaces(old_tasks[number]["body"]) != _interfaces(new_tasks[number]["body"])):
             tasks.append(number)
     parts = [name for name in _PART_NAMES if old_parts.get(name) != new_parts.get(name)]
-    return PlanChanges(tuple(sorted(tasks)), tuple(added), tuple(parts))
+    return PlanChanges(tuple(sorted(tasks, key=order)), tuple(added), tuple(parts))
 
 
-def task_at(text: str, line: int) -> int | None:
+def task_at(text: str, line: int) -> int | str | None:
     number = None
     for current, (content, fenced) in enumerate(_unfenced(text.lstrip("\ufeff").splitlines()), 1):
         if not fenced and _HEADING.match(content):
-            number = int(m.group(1)) if (m := _TASK.match(content)) else None
+            number = None
+            if m := _TASK.match(content):
+                try:
+                    number = parse(m.group(1))
+                except BoardError:
+                    pass
         if current == line:
             return number
     return None
