@@ -13,7 +13,7 @@ from omi_squad.entry.cli import main
 from omi_squad.entry.cli import task_commands
 from omi_squad.shared.domain.errors import ConfigError
 
-COMMANDS = {"setup", "status", "up", "init", "next", "sync", "run", "fix", "review-draft", "review-plan",
+COMMANDS = {"setup", "status", "up", "init", "next", "sync", "run", "fix", "split", "review-draft", "review-plan",
             "quality-control", "release", "gate", "merge", "collect", "down", "clean"}
 
 
@@ -131,6 +131,43 @@ class Main(unittest.TestCase):
         self.assertEqual(text, "OMI-2 refused: another command is running this item")
         self.assertEqual(called, ["image"])   # built before the lock, so before the refusal
         self.assertEqual([f.name for f in folder.iterdir()], ["fix-1.md"])
+
+    def test_gate_and_fix_refuse_a_group(self):
+        # Catches: `gate` or `fix` taking a lock, building an image or copying a message for a group that
+        # must never run itself, or for a sub-task of a half done group.
+        root = make_root(self.tmp / "ws")
+        message = root / "answer.md"
+        message.write_text("go on\n", encoding="utf-8")
+        items = {
+            "OMI-1": {"key": "OMI-1", "kind": "feature", "stage": "ready", "status": "todo", "parent": None},
+            "OMI-5": {"key": "OMI-5", "kind": "task", "stage": "ready", "status": "todo",
+                      "parent": "OMI-1", "sub_tasks": ["OMI-7", "OMI-8"]},
+            "OMI-7": {"key": "OMI-7", "kind": "task", "stage": "ready", "status": "todo", "parent": "OMI-5"},
+        }
+        board = mock.Mock()
+        board.show.side_effect = lambda key: items[key]
+        lock = FakeMergeLock()
+        ports = mock.Mock(merge_lock=lock)
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=object()), \
+                mock.patch.object(task_commands.docker_images, "ensure_image") as image, \
+                mock.patch.object(task_commands.wiring, "pipeline_ports", return_value=ports):
+            gate_code, gate_out, _ = run_cli(root, "gate", "OMI-5")
+            fix_code, fix_out, _ = run_cli(root, "fix", "OMI-5", str(message))
+            items["OMI-5"] = dict(items["OMI-5"], stage="waiting", status="blocked")
+            sub_gate_code, sub_gate_out, _ = run_cli(root, "gate", "OMI-7")
+            sub_fix_code, sub_fix_out, _ = run_cli(root, "fix", "OMI-7", str(message))
+        text = "it has sub-tasks: run them instead: OMI-7, OMI-8"
+        sub_text = "OMI-5 above it has work of its own: run 'omi_squad.py split OMI-5' first"
+        self.assertEqual((gate_code, fix_code, sub_gate_code, sub_fix_code), (10, 10, 10, 10))
+        self.assertEqual(gate_out.strip(), f"OMI-5 refused: {text}")
+        self.assertEqual(fix_out.strip(), f"OMI-5 refused: {text}")
+        self.assertEqual(sub_gate_out.strip(), f"OMI-7 refused: {sub_text}")
+        self.assertEqual(sub_fix_out.strip(), f"OMI-7 refused: {sub_text}")
+        image.assert_not_called()
+        self.assertEqual(lock.calls, [])
+        self.assertFalse((root / ".omi" / "squad" / "runs" / "OMI-5" / "fix-1.md").exists())
+        self.assertFalse((root / ".omi" / "squad" / "runs" / "OMI-7" / "fix-1.md").exists())
 
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")

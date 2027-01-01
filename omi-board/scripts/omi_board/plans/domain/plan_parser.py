@@ -4,9 +4,10 @@ import re
 
 from ...items.domain.catalog import LEVELS, RISKS
 from ...shared.domain.errors import BoardError
+from ...shared.domain.task_number import group_of, join, order, parse
 
 _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
-_TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
+_TASK = re.compile(r"^### Task (\d+(?:\.\d+)*):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _USES = re.compile(r"\(uses\s+[^)]+\)")
@@ -16,7 +17,7 @@ _FIXES_WORD = re.compile(r"[A-Za-z0-9_-]+")
 _RISK = re.compile(r"\*\*Risk:\*\*\s*(\S+)")
 _LEVEL = re.compile(r"\*\*Level:\*\*\s*(\S+)(\s*\([^)]+\))?")
 _DESIGN = re.compile(r"\*\*Design:\*\*\s*`([^`]+)`")
-_TASK_REF = re.compile(r"Task\s+(\d+)(?:\s*[–-]\s*(?:Task\s+)?(\d+))?")
+_TASK_REF = re.compile(r"Task\s+(\d+(?:\.\d+)*)(?:\s*[–-]\s*(?:Task\s+)?(\d+(?:\.\d+)*))?")
 _LINE_SUFFIX = re.compile(r":[0-9][0-9,\-–]*$")
 PLAN_LINK_KINDS = ("plan", "spec", "design")
 PLAN_KINDS = ("feature", "nfr", "change")
@@ -74,11 +75,21 @@ def _separators_only(text: str) -> bool:
     return not re.sub(r"\band\b", " ", text).strip(" ,\t")
 
 
-def _depends(text: str) -> list[int]:
+def _depends(text: str) -> list[int | str]:
     found = set()
-    for start, end in _TASK_REF.findall(text):
-        found.update(range(int(start), int(end or start) + 1))
-    return sorted(found)
+    for m in _TASK_REF.finditer(text):
+        start, end = parse(m.group(1)), m.group(2)
+        if end is None:
+            found.add(start)
+            continue
+        end = parse(end)
+        lo, hi = order(start), order(end)
+        if (isinstance(start, str) != isinstance(end, str)
+                or (isinstance(start, str) and (lo[0] != hi[0] or lo > hi))):
+            raise BoardError(f"Depends: '{m.group(0)}' is no range: name each task")
+        first, last = (lo[1], hi[1]) if isinstance(start, str) else (lo[0], hi[0])
+        found.update(join(lo[0], n) if isinstance(start, str) else n for n in range(first, last + 1))
+    return sorted(found, key=order)
 
 
 def _names(text: str, path: str) -> bool:
@@ -86,9 +97,9 @@ def _names(text: str, path: str) -> bool:
     return bool(re.search(rf"(?<![\w.-]){re.escape(path.rsplit('/', 1)[-1])}(?!\w|\.\w)", text))
 
 
-def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
+def _parse_task(number: int | str, title: str, lines: list[str], plan_name: str = "plan") -> dict:
     task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "run_only": [], "unaffected": [],
-            "depends": [], "fixes": [], "risk": None, "level": None, "design": None}
+            "depends": [], "fixes": [], "risk": None, "level": None, "design": None, "group": False}
     uses, edited, below, listed = set(), set(), [], False   # below: the lines after the Files list
     seen, in_files, got_depends, got_fixes, reason = set(), False, False, False, ""
     for line, fenced in _unfenced(lines):
@@ -158,7 +169,7 @@ def parse_plan(text: str, name: str = "plan") -> dict:
                 plan["tasks"].append(_parse_task(*current, name))
                 current = None
             if m := _TASK.match(line):
-                current = (int(m.group(1)), m.group(2), [])
+                current = (parse(m.group(1)), m.group(2), [])
             elif plan["title"] is None and (m := _TITLE.match(line)):
                 plan["title"] = m.group(1)
             continue
@@ -170,4 +181,18 @@ def parse_plan(text: str, name: str = "plan") -> dict:
                 plan[field] = line[len(label):].strip()
     if current:
         plan["tasks"].append(_parse_task(*current, name))
+    by_number = {t["number"]: t for t in plan["tasks"]}
+    for task in plan["tasks"]:
+        parent = group_of(task["number"])
+        if parent is None:
+            continue
+        group = by_number.get(parent)
+        if group is None:
+            raise BoardError(f"Task {task['number']}: the plan has no Task {parent}")
+        group["group"] = True
+        if task["design"] is None:
+            task["design"] = group["design"]
+    for task in plan["tasks"]:
+        if task["group"]:
+            task["files"], task["run_only"], task["unaffected"] = [], [], []
     return plan

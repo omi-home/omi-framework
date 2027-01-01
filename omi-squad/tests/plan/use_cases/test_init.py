@@ -16,6 +16,7 @@ from omi_squad.plan.use_cases.init import init
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.errors import DirtyHost, InfraError, SquadError
 from omi_squad.shared.adapters.docker.cli import DAEMON_DOWN
 from omi_squad.shared.adapters.docker.containers import DockerContainers
@@ -23,6 +24,35 @@ from omi_squad.shared.adapters.docker.containers import DockerContainers
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go"}]}}
+GROUP_PLAN = """# Group Plan
+
+### Task 5: Group
+
+**Depends:** none · **Risk:** medium
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.1: First
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.2: Second
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `shared.go`
+
+- [ ] **Step 1: Write the failing test.**
+"""
 
 
 class Hub(unittest.TestCase):
@@ -220,6 +250,19 @@ class Hub(unittest.TestCase):
             init(self._ports(), self.sq, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "sandbox/api: no 'develop' branch; create it from main first")
 
+    def test_a_group_is_not_marked_ready(self):
+        # Catches: init marking the group ready or checking its risk, instead of its sub-tasks and the feature.
+        (self.root / "docs" / "plans" / "q.md").write_text(GROUP_PLAN, encoding="utf-8")
+        feature, group, first, second = self.board.call(
+            "import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        result = init(self._ports(), self.sq, "docs/plans/q.md")
+        self.assertEqual(result["ready"], [first, second])
+        self.assertIsNone(self.board.show(group)["stage"])
+        self.assertEqual(RunState(self.sq).load(feature)["base_sha"],
+                         git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"))
+
 
     def test_init_refuses_hub_ahead(self):
         # Catches: init silently absorbing a diverged host develop (host has its own commit and the
@@ -357,6 +400,39 @@ class InitFilesCheck(unittest.TestCase):
         self.assertEqual(self.board.show("OMI-2")["status"], "todo")
         self.board.move_status("OMI-2", "done")
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], [])
+
+    def _group_plan(self):
+        self.plan.write_text(self.PLAN.format(extra="").rstrip("\n").removesuffix(
+            "- [ ] **Step 1: Write the failing test.**").rstrip("\n") + "\n\n"
+            "### Task 1.1: Part\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Modify: `omi-board/scripts/omi_board/items.py`\n\n"
+            "- [ ] **Step 1: Write the failing test.**\n\n"
+            "### Task 2: Other\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Modify: `omi-board/scripts/omi_board/items.py`\n", encoding="utf-8")
+        part, other = self.board.call(
+            "import-plan", "docs/plans/p.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/p.md", "--no-review", "test")
+        return "OMI-2", part, other
+
+    GROUP_FINDING = {"task": 1, "test": "omi-board/tests/test_x.py",
+                     "module": "omi-board/scripts/omi_board/items.py",
+                     "line": "Task 1: omi-board/tests/test_x.py uses omi-board/scripts/omi_board/items.py"}
+
+    def test_a_done_group_does_not_refuse_init(self):
+        # Catches: `init` refused by a group's finding because the group was left out of check_tests' closed set.
+        group, part, other = self._group_plan()
+        self.board.move_status(part, "done")
+        self.assertEqual(self.board.show(group)["status"], "done")
+        with mock.patch.object(self.board, "files_check", return_value=[self.GROUP_FINDING]):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(result["ready"], [other])
+
+    def test_a_group_finding_is_dropped(self):
+        # Catches: `init` refused by a finding on an open group, which has no Files of its own.
+        _, part, other = self._group_plan()
+        with mock.patch.object(self.board, "files_check", return_value=[self.GROUP_FINDING]):
+            result = init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertEqual(set(result["ready"]), {part, other})
 
     def test_init_skips_a_cancelled_tasks_findings(self):
         # Catches: `init` refused by a cancelled task's missing Test line.

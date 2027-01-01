@@ -49,6 +49,8 @@ def _has_size_reason(body: str) -> bool:
 def size_warnings(plan: dict) -> list[str]:
     out = []
     for task in plan["tasks"]:
+        if task.get("group"):
+            continue
         body = task.get("body", "")
         if _has_size_reason(body):
             continue

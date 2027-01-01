@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from fake_ports import FakeBoard, FakeFiles, FakeState, pipeline_fake_ports
+from fake_ports import FakeBoard, FakeFiles, FakeMergeLock, FakeState, pipeline_fake_ports
 from fake_squad import PipelineBase
 from omi_squad.pipeline.domain.stops import Stop
 from omi_squad.pipeline.use_cases import run_task as run_task_use
@@ -198,13 +198,12 @@ class SafeInMemory(unittest.TestCase):
 
     def test_a_held_live_lock_is_refused_and_changes_nothing(self):
         # Catches: a second command on a live item freeing its locks and stage, or running beside it.
-        from fake_ports import FakeMergeLock
         lock = FakeMergeLock(held={"live-OMI-2"})
         p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
         with mock.patch.object(run_task_use, "run_task", side_effect=AssertionError("must not run")):
             stop = _safe(p, None, "OMI-2", {"start": "recover"})
         self.assertEqual((stop.kind, stop.detail), ("refused", "another command is running this item"))
-        self.assertEqual(self.board.calls, [])
+        self.assertEqual([c for c in self.board.calls if c[0] != "show"], [])
         self.assertIn("live-OMI-2", lock.held)
 
     def test_an_unrescued_first_run_is_not_freed(self):
@@ -214,7 +213,69 @@ class SafeInMemory(unittest.TestCase):
         with mock.patch.object(run_task_use, "run_task", lambda p, sq, key, **o: Stop(key, "infra", "docker down")):
             stop = _safe(self.p, None, "OMI-2", {"start": "recover"})
         self.assertEqual(stop.kind, "infra")
-        self.assertEqual(self.board.calls, [])
+        self.assertEqual([c for c in self.board.calls if c[0] != "show"], [])
+
+    def test_a_group_is_refused_and_nothing_changes(self):
+        # Catches: a group's pipeline running, locking or freeing its locks and stage instead of being refused.
+        lock = FakeMergeLock()
+        self.board.item = {"key": "OMI-5", "repo": "sandbox/api", "kind": "task", "stage": "ready", "status": "todo",
+                           "parent": "OMI-1", "sub_tasks": ["OMI-7", "OMI-8"]}
+        p = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, merge_lock=lock)
+        with mock.patch.object(run_task_use, "run_task", side_effect=AssertionError("must not run")):
+            stop = _safe(p, None, "OMI-5", {})
+        self.assertEqual(stop, Stop("OMI-5", "refused", "it has sub-tasks: run them instead: OMI-7, OMI-8"))
+        self.assertEqual([c for c in self.board.calls if c[0] != "show"], [])
+        self.assertEqual(lock.calls, [])
+
+    def test_a_sub_task_of_a_half_done_group_is_refused_and_nothing_changes(self):
+        # Catches: a sub-task running while its group still has work of its own (split not handed over yet).
+        class GroupBoard(UnlockingBoard):
+            def show(self, key):
+                self.calls.append(("show", key))
+                if key == "OMI-5":
+                    return {"key": "OMI-5", "repo": "sandbox/api", "kind": "task", "stage": "waiting",
+                            "status": "blocked", "parent": "OMI-1", "sub_tasks": ["OMI-7", "OMI-8"]}
+                return dict(self.item)
+
+        self.board.item = {"key": "OMI-7", "repo": "sandbox/api", "kind": "task", "stage": "ready",
+                           "status": "todo", "parent": "OMI-5"}
+        board = GroupBoard(item=self.board.item)
+        lock = FakeMergeLock()
+        p = pipeline_fake_ports(board=board, state=self.state, runs=self.runs, merge_lock=lock)
+        with mock.patch.object(run_task_use, "run_task", side_effect=AssertionError("must not run")):
+            stop = _safe(p, None, "OMI-7", {})
+        self.assertEqual(stop, Stop("OMI-7", "refused",
+                                    "OMI-5 above it has work of its own: run 'omi_squad.py split OMI-5' first"))
+        self.assertEqual([c for c in board.calls if c[0] != "show"], [])
+        self.assertEqual(lock.calls, [])
+
+    def test_a_board_error_of_the_group_check_is_a_stop(self):
+        # Catches: a read error of the group check killing the worker thread, or freeing an unknown/deleted item.
+        class MissingBoard(UnlockingBoard):
+            def show(self, key):
+                self.calls.append(("show", key))
+                raise SquadError("unknown item OMI-2 (deleted 2026-01-01)")
+
+        missing = pipeline_fake_ports(board=MissingBoard(), state=self.state, runs=self.runs,
+                                      merge_lock=FakeMergeLock())
+        with mock.patch.object(run_task_use, "run_task",
+                               side_effect=SquadError("unknown item OMI-2 (deleted 2026-01-01)")):
+            stop = _safe(missing, None, "OMI-2", {})
+        self.assertEqual((stop.key, stop.kind, stop.detail),
+                         ("OMI-2", "refused", "unknown item OMI-2 (deleted 2026-01-01)"))
+
+        class DownBoard(UnlockingBoard):
+            def show(self, key):
+                self.calls.append(("show", key))
+                raise InfraError("board gone")
+
+        lock = FakeMergeLock()
+        down = pipeline_fake_ports(board=DownBoard(), state=self.state, runs=self.runs, merge_lock=lock)
+        with mock.patch.object(run_task_use, "run_task", side_effect=AssertionError("must not run")):
+            stop = _safe(down, None, "OMI-2", {})
+        self.assertEqual((stop.key, stop.kind, stop.detail), ("OMI-2", "infra", "board gone"))
+        self.assertEqual(down.board.calls, [("show", "OMI-2")])
+        self.assertEqual(lock.calls, [])
 
     def test_run_returns_infra_stop_when_the_worker_raises(self):
         # Catches: `run` raising KeyError for a key whose `_safe` itself raised (F-151).

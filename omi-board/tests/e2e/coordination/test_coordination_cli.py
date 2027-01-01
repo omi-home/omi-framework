@@ -102,6 +102,15 @@ class Coordination(unittest.TestCase):
         self.assertIn("live beat needs KEY=STATE[:<done>/<total>], got 'OMI-3=working:1/0'", err)
         self.assertEqual(run_cli_json(self.root, "live", "list"), {})
 
+    def test_a_group_cannot_be_queued(self):
+        run_cli(self.root, "add", "task", "Group")                  # OMI-5
+        run_cli(self.root, "add", "task", "Part", "--parent", "OMI-5")  # OMI-6
+        code, out, err = run_cli(self.root, "queue", "add", "OMI-5")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("OMI-5 has sub-tasks: it is never merged itself", err)
+        self.assertEqual(run_cli_json(self.root, "queue", "list"), [])
+        self.assertEqual(run_cli(self.root, "queue", "add", "OMI-6")[0], 0)
+
     def test_concurrent_lock_one_winner(self):
         # Catches: two dispatches both locking shared.py because each checked before the other wrote.
         tasks = "".join(f"### Task {n}: T{n}\n\n**Files:**\n- Modify: `shared.py`\n\n" for n in range(1, 7))

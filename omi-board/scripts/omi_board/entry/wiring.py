@@ -12,7 +12,7 @@ from ..accounts.use_cases.secret_of import secret_of as secret_of_case
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
 from ..coordination.use_cases.live_signs import live_signs as live_signs_case
-from ..coordination.use_cases.locks import locks as locks_case, unlock
+from ..coordination.use_cases.locks import lock, locks as locks_case, unlock
 from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
 from ..documents.adapters.sqlite_documents import SqliteDocuments
@@ -25,10 +25,12 @@ from ..field_feedback.ports import Ports as FieldFeedbackPorts
 from ..field_feedback.use_cases.handle_report import list_reports as list_reports_case
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
+from ..findings.use_cases import lifecycle
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
 from ..items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
+from ..items.domain.catalog import TASK_KINDS
 from ..items.ports import Ports
 from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
@@ -130,13 +132,24 @@ class _CoordinationLocks:
     def __init__(self, conn):
         self.conn = conn
 
+    def lock(self, key, actor):
+        return lock(coordination_ports(self.conn), key, actor)
+
     def unlock(self, key, actor):
         return unlock(coordination_ports(self.conn), key, actor)
 
 
+class _ItemsFindings:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def release(self, key, actor):
+        return lifecycle.release(findings_ports(self.conn), item=key, actor=actor)
+
+
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
     return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn),
-                 deleted=SqliteDeletedItems(conn))
+                 deleted=SqliteDeletedItems(conn), findings=_ItemsFindings(conn))
 
 
 class _PlansItems:
@@ -182,12 +195,13 @@ class _PlansItems:
 
 class _AdoptItems(SqliteItems):
     def sync_feature(self, parent_id):
-        only = parent_id if not self.child_statuses(parent_id) else None
+        row = self.get_item(self.key_of(parent_id))
+        only = parent_id if row["kind"] not in TASK_KINDS and not self.child_statuses(parent_id) else None
         closed = SimpleNamespace(
             get_item=self.get_item, key_of=self.key_of,
             child_statuses=lambda pid: ["done"] if pid == only else self.child_statuses(pid),
             log_event=self.log_event, update_item=self.update_item)
-        close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
+        close_parent.sync_feature(SimpleNamespace(items=closed, findings=_ItemsFindings(self.conn)), parent_id)
 
 
 def field_feedback_ports(conn: sqlite3.Connection) -> FieldFeedbackPorts:

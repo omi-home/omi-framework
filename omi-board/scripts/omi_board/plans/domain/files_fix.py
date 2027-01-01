@@ -1,16 +1,18 @@
 """Insert `- Test: <path> (uses <module>)` lines at the end of a plan task's Files list."""
 import re
 
-_TASK = re.compile(r"^### Task (\d+):")
+from ...shared.domain.task_number import parse
+
+_TASK = re.compile(r"^### Task (\d+(?:\.\d+)*):")
 _FILES = re.compile(r"^\*\*Files:\*\*")
 _BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):")
 _BACKTICK = re.compile(r"`([^`]+)`")
 _HEADING = re.compile(r"^#{1,3} ")
 
 
-def _existing(lines: list[str]) -> dict[int, set[str]]:
+def _existing(lines: list[str]) -> dict[int | str, set[str]]:
     """Task number -> paths already in its Files (a Files bullet's backticked spans, prose after excluded)."""
-    found: dict[int, set[str]] = {}
+    found: dict[int | str, set[str]] = {}
     task = None
     in_files = False
     fenced = False
@@ -25,7 +27,7 @@ def _existing(lines: list[str]) -> dict[int, set[str]]:
             task = None
             in_files = False
         if m := _TASK.match(raw):
-            task = int(m.group(1))
+            task = parse(m.group(1))
             in_files = False
             found.setdefault(task, set())
             continue
@@ -45,11 +47,11 @@ def _existing(lines: list[str]) -> dict[int, set[str]]:
     return found
 
 
-def add_tests(text: str, findings: list[dict], tasks: set[int]) -> tuple[str, list[tuple[int, str]]]:
+def add_tests(text: str, findings: list[dict], tasks: set[int | str]) -> tuple[str, list[tuple[int | str, str]]]:
     """Append one `- Test:` line per (task, test) missing-test finding of a task in `tasks`, once per path,
     to the end of that task's Files list. Returns (fixed text, the (task, path) pairs actually inserted).
     Every other line is left unchanged."""
-    wanted: dict[int, list[tuple[str, str]]] = {}
+    wanted: dict[int | str, list[tuple[str, str]]] = {}
     for finding in findings:
         task, test, module = finding.get("task"), finding.get("test"), finding.get("module")
         if task is None or test is None or module is None or task not in tasks:
@@ -62,7 +64,7 @@ def add_tests(text: str, findings: list[dict], tasks: set[int]) -> tuple[str, li
 
     lines = text.splitlines()
     present = _existing(lines)
-    insert_at: dict[int, int] = {}
+    insert_at: dict[int | str, int] = {}
     task = None
     in_files = False
     fenced = False
@@ -76,7 +78,7 @@ def add_tests(text: str, findings: list[dict], tasks: set[int]) -> tuple[str, li
         if task is not None and _HEADING.match(raw):
             task, in_files = None, False
         if m := _TASK.match(raw):
-            task, in_files = int(m.group(1)), False
+            task, in_files = parse(m.group(1)), False
             continue
         if task is None:
             continue

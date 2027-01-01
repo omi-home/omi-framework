@@ -320,6 +320,14 @@ class SkillLint(unittest.TestCase):
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("mirrored test", text)
 
+    def test_the_skill_says_how_to_split(self):
+        # Catches: a plan writer splitting an oversized task sideways, losing dependencies or renumbering.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        bullet = next(line for line in text.splitlines() if "### Task 5.1:" in line)
+        for term in ("### Task 5.2:", "one level only", "common introduction",
+                     "its Files move to the sub-tasks", "waits for all of them", "never renumber"):
+            self.assertIn(term, bullet)
+
     def test_lean_execute_audit_carry_single_responsibility(self):
         # Catches: a skill telling the engineer to grow a file with another job instead of splitting it.
         lean = (SKILLS / "lean/SKILL.md").read_text(encoding="utf-8")

@@ -8,6 +8,7 @@ from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.delete_items import delete_items
 from omi_board.items.use_cases.set_fields import set_fields
+from omi_board.plans.adapters.sqlite_plans import SqlitePlans
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -139,9 +140,12 @@ def test_readiness_rows_in_two_queries_and_without_moved_items(board):
         conn.set_trace_callback(None)
     assert len(statements) == 2
     assert rows == [
-        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "parent": None, "depends_on": []},
-        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "parent": None, "depends_on": []},
-        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "parent": None, "depends_on": ["OMI-3"]},
+        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "stage": None,
+         "parent": None, "depends_on": []},
+        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "stage": None,
+         "parent": None, "depends_on": []},
+        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "stage": None,
+         "parent": None, "depends_on": ["OMI-3"]},
     ]
 
 
@@ -192,3 +196,107 @@ def test_get_item_names_the_date_of_a_deleted_key(board):
     with pytest.raises(BoardError) as exc:
         repo.get_item("OMI-9")
     assert str(exc.value) == "unknown item OMI-9"
+
+
+def test_sub_tasks_leave_out_the_cancelled(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "B", parent="OMI-1")
+        add_item(p, "OMI", "task", "C", parent="OMI-1")
+        set_fields(p, "OMI-3", "main", status="cancelled", reason="no")
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2", "OMI-4"]
+
+
+def test_a_feature_has_no_sub_tasks_key(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+    assert "sub_tasks" not in repo.item_dict(repo.get_item("OMI-1"))
+
+
+def test_sub_tasks_leave_out_a_feedback_report(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "bug", "B")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-1")
+        moved_id = repo.get_item("OMI-3")["id"]
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2"]
+
+
+def test_sub_tasks_in_the_order_of_the_plan(board):
+    conn, repo, p = board
+    plans = SqlitePlans(conn)
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "B", parent="OMI-1")
+        add_item(p, "OMI", "task", "C", parent="OMI-1")
+        plans.mark_plan_task(repo.get_item("OMI-1")["id"], "docs/plans/p.md", 5)
+        plans.mark_plan_task(repo.get_item("OMI-2")["id"], "docs/plans/p.md", "5.2")
+        plans.mark_plan_task(repo.get_item("OMI-3")["id"], "docs/plans/p.md", "5.1")
+    assert repo.item_dict(repo.get_item("OMI-1"))["plan_task_number"] == 5
+    assert repo.item_dict(repo.get_item("OMI-2"))["plan_task_number"] == "5.2"
+    assert repo.item_dict(repo.get_item("OMI-3"))["plan_task_number"] == "5.1"
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-3", "OMI-2", "OMI-4"]
+
+
+def test_has_own_runs(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+    gid = repo.get_item("OMI-1")["id"]
+    run = "INSERT INTO agent_runs(item_id, slot, created_at) VALUES (?, 'eng-1', ?)"
+    handed_over = "INSERT INTO item_events(item_id, actor, field, created_at) VALUES (?, 'split', 'handed_over', ?)"
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:01.000Z"))
+    assert repo.has_own_runs(gid) is True
+    with transaction(conn):
+        conn.execute(handed_over, (gid, "2027-01-01T00:00:02.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:02.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:03.000Z"))
+    assert repo.has_own_runs(gid) is True
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:04.000Z"))
+        conn.execute(handed_over, (gid, "2027-01-01T00:00:05.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:06.000Z"))
+    assert repo.has_own_runs(gid) is True
+
+
+def test_waiting_on(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "Y", parent="OMI-1")
+        add_item(p, "OMI", "task", "G", parent="OMI-1")
+        add_item(p, "OMI", "task", "S", parent="OMI-3")
+        add_item(p, "OMI", "task", "C", parent="OMI-3")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-3")
+        add_item(p, "OMI", "task", "X")
+        ids = {key: repo.get_item(key)["id"] for key in
+               ("OMI-1", "OMI-2", "OMI-3", "OMI-4", "OMI-5", "OMI-6", "OMI-7")}
+        set_fields(p, "OMI-5", "main", status="cancelled", reason="no")
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (ids["OMI-6"],))
+        repo.add_dependency(ids["OMI-1"], ids["OMI-2"], False)
+        repo.add_dependency(ids["OMI-3"], ids["OMI-7"], False)
+        repo.add_dependency(ids["OMI-4"], ids["OMI-3"], False)
+        repo.add_dependency(ids["OMI-4"], ids["OMI-7"], False)
+    keys = lambda item_ids: [repo.key_of(i) for i in item_ids]
+    assert keys(repo.waiting_on(ids["OMI-1"])) == ["OMI-2"]
+    assert keys(repo.waiting_on(ids["OMI-3"])) == ["OMI-7", "OMI-4"]
+    assert keys(repo.waiting_on(ids["OMI-4"])) == ["OMI-3", "OMI-7"]
+    assert keys(repo.waiting_on(ids["OMI-6"])) == ["OMI-7"]
+    assert repo.waiting_on(ids["OMI-7"]) == []

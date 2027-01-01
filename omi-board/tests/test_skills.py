@@ -93,6 +93,18 @@ class Skill(unittest.TestCase):
         sentences = re.split(r"(?<=[.!?])\s+", flat)
         self.assertTrue(any("in_review" in s and "move <KEY> --status done" in s for s in sentences))
 
+    def test_the_skill_says_how_to_split(self):
+        # Catches: a bug split without Files, or a parent run as a task after being split.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        bullet = next(line for line in body.splitlines()
+                      if "--parent OMI-<bug> --file modify:<path>" in line)
+        self.assertIn("splits a bug or a task without a plan", bullet)
+        self.assertIn("never run", bullet)
+        self.assertIn("done with its last sub-task", bullet)
+        import_bullet = body.partition("- **After the user approves a plan:**")[2].split("\n\n")[0]
+        self.assertIn("### Task <n>.<m>:", import_bullet)
+        self.assertIn("becomes a sub-task", import_bullet)
+
     def test_squad_config_account_commands_exist(self):
         # Catches: the skill teaching an account command the CLI renamed (probe became refresh).
         _, body = _split(SKILL.read_text(encoding="utf-8"))

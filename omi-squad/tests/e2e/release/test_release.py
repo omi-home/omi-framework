@@ -288,6 +288,33 @@ class Release(unittest.TestCase):
         self.accepted()
         self.assertEqual(start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api"), {"version": "v0.1.0", "pr": 7})
 
+    def test_a_sub_tasks_feature_claims_its_rows(self):
+        # Catches: release attributing a hand-split group's Files to the feature, so a CANNOT_CHECK
+        # row lands in a wrong plugin's Not verified alongside the sub-task's plugin.
+        market = {"name": "m", "plugins": [{"name": n, "source": f"./{n}"} for n in ("x", "y")]}
+        (self.host / ".claude-plugin").mkdir()
+        (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
+        for name in ("x", "y"):
+            (self.host / name / ".claude-plugin").mkdir(parents=True)
+            (self.host / name / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "{name}"}}', encoding="utf-8")
+            (self.host / name / "f.go").write_text(f"package {name}\n", encoding="utf-8")
+        git(self.host, "add", "-A"); git(self.host, "commit", "-q", "-m", "feat: market")
+        subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "sandbox/api")),
+                        "develop"], check=True)
+        feature = self.board.call("add", "feature", "F", "--repo", "sandbox/api")["key"]
+        group = self.board.call("add", "task", "G", "--parent", feature, "--repo", "sandbox/api",
+                                "--file", "modify:y/f.go")["key"]
+        sub = self.board.call("add", "task", "S", "--parent", group, "--repo", "sandbox/api",
+                              "--file", "modify:x/f.go")["key"]
+        self.board.move_status(sub, "done")
+        self.board.move_status(feature, "done")
+        self.accepted([(f"{feature}.1", "CANNOT_CHECK", "accepted: reason", "", "", "F criterion")])
+        start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        x_notes = (self.host / "x" / "CHANGELOG.md").read_text(encoding="utf-8")
+        y_notes = (self.host / "y" / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"### Not verified\n\n- {feature}.1: F criterion (reason)", x_notes)
+        self.assertNotIn("### Not verified", y_notes)
+
     def test_finish_refuses_without_release(self):
         with self.assertRaises(SquadError) as ctx:
             finish(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")

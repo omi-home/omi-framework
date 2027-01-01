@@ -42,7 +42,7 @@ session, adds the `squad` section of `.omi/omi-setting.json` with defaults. Need
 | `OMI-n merged: <sha>` / `merged: ... (M outside-Files finding(s) recorded: ...)` | next `run --wave`; when `next` is empty, the end-of-plan review; a detail naming outside-Files findings: plan a task for each (Files must list the path), `finding plan F-n --item OMI-m` |
 | `OMI-n needs_decision: <q>` / `blocked: <q>` | answer it, or ask the user if it changes the design; when the answer changes only Files, `doc approve`, `import-plan`, then `gate OMI-n`. A contradiction with the project constraints always goes to the user; correct the plan (`doc approve`, `import-plan`) or the project file, then `fix OMI-n <file>` |
 | `OMI-n findings: runs/OMI-n/review.md` | only a new `bug`, `risk` or `q` finding stops; nit-only reviews merge and their lines become board findings `F-n`. A `q` quoting a project constraint against the plan goes to the user, who corrects the plan or the file; never settle it in a fix file |
-| `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task or order it after another |
+| `OMI-n max_attempts: ...` | if the cause was outside the task (develop red), `fix OMI-n <file> --retry`; else split the task (`### Task 5.1`, then `split OMI-n`) or order it after another |
 | `OMI-n stalled: ...` | read the run's last output in `/runs/OMI-n`; engineer stalled: `fix OMI-n <file>` with what to do differently, or `fix OMI-n <file> --profile P` to move the round to another engineer; reviewer stalled: `gate OMI-n` to run the review again |
 | ``OMI-n locked: <path> (OMI-m), ...; rerun `<command>` after OMI-m merge`` | another item holds the file lock → wait for OMI-m to merge, then run the command the stop names |
 | `OMI-n scope: <paths>; engineer's reason: ...` | the change is needed → add the path to the task's Files in the plan, `doc approve docs/plans/<plan>.md --repo <repo>`, `import-plan`, `init docs/plans/<plan>.md` again, then `gate OMI-n` (after `gate OMI-n`, a gate failure goes back to the engineer by itself); not needed → `fix OMI-n <file>` telling the engineer to undo it |
@@ -68,6 +68,8 @@ Write the answer or the findings to fix in `.omi/squad/runs/OMI-n/fix-<k>.md`, t
 session resumes (`fix OMI-n <file> --profile P` moves the round to another engineer), then gate, review and merge continue. Findings you defer go to the board:
 write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
 (see the `board` skill); later tasks on those files fix them along the way. To accept the remaining findings and merge without another round, defer them to the board, then `omi_board.py queue add OMI-n` and `<omi-squad> merge`. A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer like a test-loss refusal: send it back through `fix`.
+
+Split an item that is too big: on a running one wait for its stop line; add the sub-tasks (in the plan `### Task 5.1:`, `doc approve`, `import-plan`, `init`; or `omi_board.py add task --parent`, then `move <sub-task> --stage ready`). When work had started, `<omi-squad> split OMI-n`, then the `fix` command it prints. The first sub-task's Files hold every file changed so far, and it must pass its gate alone.
 
 ## End of plan
 

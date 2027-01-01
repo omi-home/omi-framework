@@ -231,6 +231,28 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(run_cli_json(self.root, "list"), [])        # all or nothing
         self.assertEqual(run_cli(self.root, "import-plan", str(self.root / "nope.md"))[0], 1)
 
+    def test_a_group_is_done_after_its_sub_tasks(self):
+        self.plan.write_text(
+            "# Shop Plan\n\n**Goal:** Sell things online.\n\n"
+            "### Task 5: Group\n\n**Files:**\n- Modify: `g.py`\n\n"
+            "### Task 5.1: First part\n\n**Files:**\n- Create: `a.py`\n\n"
+            "### Task 5.2: Second part\n\n**Files:**\n- Create: `b.py`\n\n"
+            "### Task 6: After\n\n**Depends:** Task 5 · **Risk:** low\n\n**Files:**\n- Create: `c.py`\n",
+            encoding="utf-8")
+        out = run_cli_json(self.root, "import-plan", str(self.plan))
+        self.assertEqual(out["created"], ["OMI-1", "OMI-2", "OMI-3", "OMI-4", "OMI-5"])
+        _, group, one, two, six = out["created"]
+        self.assertEqual(run_cli_json(self.root, "show", group)["status"], "todo")
+        self.assertEqual(run_cli_json(self.root, "show", six)["waits_for"], [group])
+        code, _, err = run_cli(self.root, "move", one, "--status", "done")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", group)["status"], "in_progress")
+        self.assertEqual(run_cli_json(self.root, "show", six)["waits_for"], [group])
+        code, _, err = run_cli(self.root, "move", two, "--status", "done")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_cli_json(self.root, "show", group)["status"], "done")
+        self.assertEqual(run_cli_json(self.root, "show", six)["waits_for"], [])
+
 
 class Unaffected(unittest.TestCase):
     TASK = "### Task 1: A\n\n**Files:**\n- Modify: `a/m.py`\n{extra}\n"

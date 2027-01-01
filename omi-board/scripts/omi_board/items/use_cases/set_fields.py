@@ -1,5 +1,7 @@
-from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_parent, check_value
+from ..domain.catalog import EPIC_CHILD_KINDS, TASK_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
+from ..domain.groups import is_group
 from . import close_parent
+from .check_parent import check as check_parent, check_reopen
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -17,7 +19,8 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         check_value("stage", fields["stage"], STAGES)
         if fields["stage"] in STAGE_STATUS:
             fields["status"] = STAGE_STATUS[fields["stage"]]
-    if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
+    if fields.get("status") == "done" and "stage" not in fields and (
+            item["stage"] is not None or (item["kind"] in TASK_KINDS and p.items.child_statuses(item["id"]))):
         fields["stage"] = "done"
     cancelling = fields.get("status") == "cancelled"
     if cancelling and not (reason and str(reason).strip()):
@@ -34,6 +37,13 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         if deps:
             raise BoardError(f"{key}: cannot cancel, {', '.join(deps)} depend on it; remove the dependency in the plan first")
         fields.setdefault("stage", None)
+    if not cancelling and ("status" in fields or "stage" in fields):
+        group = is_group(item["kind"], p.items.child_statuses(item["id"]))
+        reopening = "stage" not in fields and fields.get("status") == "todo" and item["status"] == "cancelled"
+        if group and not reopening:
+            raise BoardError(f"{key} has sub-tasks: its status follows them")
+        if item["status"] == "cancelled" and fields.get("status") not in (None, "cancelled"):
+            check_reopen(p, item)
     changes = {}
     shown = []
     for name, value in fields.items():
@@ -50,8 +60,9 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
             parent = p.items.get_item(value) if value else None
             if parent and parent["id"] == item["id"]:
                 raise BoardError(f"{key} cannot be its own parent")
-            check_parent(item["kind"], parent)
             value = parent["id"] if parent else None
+            if value != item["parent_item_id"]:
+                check_parent(p, item["kind"], parent, item)
             old_show, new_show = p.items.key_of(item[column]), fields[name]
         elif name == "milestone":
             value = p.items.milestone_id(value) if value else None
@@ -63,7 +74,11 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         p.items.log_event(item["id"], actor, name, old_show, new_show)
     if changes:
         p.items.update_item(item["id"], changes)
-        if "status" in changes or "parent_item_id" in changes:
+        reopened = (changes.get("status") == "todo" and item["status"] == "cancelled"
+                    and is_group(item["kind"], p.items.child_statuses(item["id"])))
+        if reopened:
+            close_parent.sync_feature(p, item["id"])
+        elif "status" in changes or "parent_item_id" in changes:
             close_parent.sync_parent(p, item["id"])
         if "parent_item_id" in changes and item["parent_item_id"] is not None:
             close_parent.sync_feature(p, item["parent_item_id"])

@@ -1,4 +1,6 @@
 """plans.adapters.sqlite_plans: the plan columns, plan links and plan-task dependencies of board items."""
+import sqlite3
+
 import pytest
 from helpers import make_root
 
@@ -80,3 +82,35 @@ def test_dependencies_among(conn):
     add_dependency(items_ports(conn), b, a, "main")
     add_dependency(items_ports(conn), c, a, "main")
     assert SqlitePlans(conn).dependencies_among([a_id, b_id]) == [(b_id, a_id)]
+
+
+def test_5_1_and_5_10_are_two_tasks(conn):
+    plans = SqlitePlans(conn)
+    five, five_id = _item(conn, "Five", "docs/plans/p.md", 5)
+    one, one_id = _item(conn, "One", "docs/plans/p.md", "5.1")
+    ten, ten_id = _item(conn, "Ten", "docs/plans/p.md", "5.10")
+    assert plans.task_item("docs/plans/p.md", 5)["key"] == five
+    assert plans.task_item("docs/plans/p.md", "5.1")["key"] == one
+    assert plans.task_item("docs/plans/p.md", "5.10")["key"] == ten
+    assert [(r["plan_task_number"], r["id"], r["key"], r["title"], r["status"])
+            for r in plans.plan_tasks("docs/plans/p.md")] == [
+        (5, five_id, five, "Five", "todo"),
+        ("5.1", one_id, one, "One", "todo"),
+        ("5.10", ten_id, ten, "Ten", "todo"),
+    ]
+    conn.execute("UPDATE items SET status='done' WHERE id=?", (ten_id,))
+    assert plans.closed_tasks("docs/plans/p.md") == {"5.10": "done"}
+
+
+def test_a_plan_cannot_hold_a_number_twice(conn):
+    plans = SqlitePlans(conn)
+    _, five_id = _item(conn, "Five", "docs/plans/p.md", 5)
+    _, one_id = _item(conn, "One", "docs/plans/p.md", "5.1")
+    dup_five, dup_five_id = _item(conn, "Another Five")
+    dup_one, dup_one_id = _item(conn, "Another One")
+    with pytest.raises(sqlite3.IntegrityError):
+        plans.mark_plan_task(dup_five_id, "docs/plans/p.md", 5)
+    with pytest.raises(sqlite3.IntegrityError):
+        plans.mark_plan_task(dup_one_id, "docs/plans/p.md", "5.1")
+    assert plans.task_item("docs/plans/p.md", 5)["key"] != dup_five
+    assert plans.task_item("docs/plans/p.md", "5.1")["key"] != dup_one

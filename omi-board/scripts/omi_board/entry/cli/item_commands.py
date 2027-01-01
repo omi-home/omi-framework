@@ -1,13 +1,15 @@
 import sqlite3
 import sys
 
+from ...findings.use_cases import lifecycle
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, read_deleted, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, hand_over as hand_over_case, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, read_deleted, set_fields, set_files, set_plan_review, show_item, template as template_case
 from ...plans.domain.plan_parser import parse_plan
 from ...shared.adapters.sqlite.backup import backup
 from ...shared.adapters.sqlite.connection import open_board
 from ...shared.adapters.workspace_root import id_prefix
 from ...shared.domain.errors import BoardError
+from ...shared.domain.task_number import join
 from .. import wiring
 from .args import _file_arg, _nullable, _read_text
 from .output import _changed, _keys_out, _show_text, _table
@@ -27,7 +29,12 @@ def _cmd_add(args, conn, root):
         body = template_case.template(p, args.kind)
     elif missing := sections.missing_sections(template_case.template(p, args.kind), body):
         raise BoardError(f"{args.kind} body is missing section {', '.join(missing)}; see `template {args.kind}` for the sections")
+    given = getattr(args, "file", None)
+    if given is not None and any(action == "none" for action, _ in given):
+        raise BoardError("add: --file needs <create|modify|test>:<path>")
     key = add_item_case.add_item(p, id_prefix(root), args.kind, args.title, body=body, priority=args.priority, risk=args.risk, level=args.level, repo=args.repo, parent=args.parent, actor=args.actor)
+    if given:
+        set_files.set_files(p, key, list(given), args.actor)
     return {"key": key}, key
 
 
@@ -123,14 +130,14 @@ def _cmd_move(args, conn, root):
 def _still_in_plan(root, rows):
     warnings = []
     for row in rows:
-        number = row["plan_task_number"] or 0
         plan = row["plan_path"]
-        if number <= 0 or not plan:
+        if not row["plan_task_number"] or not plan:
             continue
+        number = join(row["plan_task_number"], row["plan_sub_number"])
         path = root / plan
         try:
-            parsed = parse_plan(path.read_text(encoding="utf-8", errors="replace"), plan)
-        except (OSError, BoardError):
+            parsed = parse_plan(path.read_text(encoding="utf-8"), plan)
+        except (OSError, BoardError, UnicodeDecodeError):
             continue
         if any(task["number"] == number for task in parsed["tasks"]):
             warnings.append(f"{row['key']} is still Task {number} of {plan}: import-plan will create it again")
@@ -197,6 +204,16 @@ def _cmd_depend(args, conn, root):
     return _changed(args.key, ["depends_on"] if done else [])
 
 
+def _cmd_hand_over(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    findings = wiring.findings_ports(conn)
+    released = lifecycle.release(findings, item=args.key, actor=args.actor)
+    hand_over_case.hand_over(p, args.key, args.to, args.actor)
+    if released:
+        lifecycle.plan(findings, released, args.to, args.actor)
+    return {"key": args.key, "to": args.to}, f"{args.key} handed over to {args.to}"
+
+
 def _cmd_files_add(args, conn, root):
     added = add_files_case.add_files(wiring.items_ports(conn, root), args.key, args.paths, args.reason, args.actor)
     return {"key": args.key, "added": added}, ", ".join(added) or f"{args.key}: no files added"
@@ -221,6 +238,8 @@ def register(sub, common, command):
     body.add_argument("--body-file", help="read the body from this file")
     p.add_argument("--priority", default="p2"); p.add_argument("--risk"); p.add_argument("--level")
     p.add_argument("--repo"); p.add_argument("--parent")
+    p.add_argument("--file", action="append", type=_file_arg, metavar="<create|modify|test>:<path>",
+                   help="add the item's Files (repeatable; repeated paths dropped)")
 
     command("template", _cmd_template, "print the body template of a kind").add_argument("kind")
     command("show", _cmd_show, "show one item").add_argument("key")
@@ -267,3 +286,8 @@ def register(sub, common, command):
 
     p = command("depend", _cmd_depend, "KEY depends on ON_KEY (or --remove)")
     p.add_argument("key"); p.add_argument("on_key"); p.add_argument("--remove", action="store_true")
+
+    hand_help = "hand a stopped item's work over to its sub-task (used by omi-squad split, not for use by hand)"
+    p = command("hand-over", _cmd_hand_over, hand_help)
+    p.description = hand_help
+    p.add_argument("key"); p.add_argument("to")

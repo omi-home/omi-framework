@@ -32,6 +32,19 @@ def test_add_item_rejects_bad_kind_and_priority(board):
         add_item(p, "OMI", "task", "x", priority="p9")
 
 
+def test_a_sub_task_gets_the_repo_of_its_parent(board):
+    conn, p = board
+    with transaction(conn):
+        bug = add_item(p, "OMI", "bug", "B", repo="sandbox/api")
+        sub = add_item(p, "OMI", "task", "S", parent=bug)
+        own = add_item(p, "OMI", "task", "S2", parent=bug, repo="sandbox/other")
+        feature = add_item(p, "OMI", "feature", "F", repo="sandbox/api")
+        child = add_item(p, "OMI", "task", "T", parent=feature)
+        assert p.items.get_item(sub)["repo_path"] == "sandbox/api"
+        assert p.items.get_item(own)["repo_path"] == "sandbox/other"
+        assert p.items.get_item(child)["repo_path"] is None
+
+
 def test_add_item_parent_rules(board):
     conn, p = board
     with transaction(conn):

@@ -105,6 +105,18 @@ def test_bug_under_epic_uses_check_parent_message(board):
                               f"feature, nfr, change; put it under one of those")
 
 
+def test_two_keys_under_a_cancelled_task_name_each_error_once(board):
+    parent = _add(board, "task", "P")
+    conn, p = board
+    with transaction(conn):
+        set_fields(p, parent, "main", status="cancelled", reason="dropped")
+    a, b = _add(board, "task", "A"), _add(board, "task", "B")
+    with transaction(conn), pytest.raises(BoardError) as exc:
+        move_items(p, [a, b], parent, "main")
+    assert str(exc.value) == (
+        f"{parent} is cancelled\n{parent} is cancelled: it cannot be split; add an item beside it")
+
+
 def test_cancelled_parent_is_refused(board):
     parent = _add(board, "feature", "F")
     conn, p = board

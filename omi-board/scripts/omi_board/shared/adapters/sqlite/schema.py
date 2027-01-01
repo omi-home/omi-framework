@@ -6,8 +6,8 @@ _STAMPS = f"created_at TEXT NOT NULL DEFAULT {_NOW},\n    updated_at TEXT NOT NU
 
 # items rebuilt with `waiting` in the stage CHECK (SQLite cannot widen a CHECK) and the level column last, as
 # ALTER TABLE ADD COLUMN placed it. Used by migration 4, with risk widened by migration 6, with status widened by
-# migration 12, with status widened and the plan review added by migration 20, and by _widen_stage for a dev board
-# that applied a draft of migration 4.
+# migration 12, with status widened and the plan review added by migration 20, with the sub-number added by
+# migration 22, and by _widen_stage for a dev board that applied a draft of migration 4.
 _ITEMS_REBUILD = f"""
 CREATE TABLE items_new (
     id INTEGER PRIMARY KEY,
@@ -667,6 +667,19 @@ DROP TABLE temp.parent_status;
 """,
     # 21: item_files.run_only: 1 = a test the task only runs, so it is not locked; every row the board has stays 0.
     "ALTER TABLE item_files ADD COLUMN run_only INTEGER NOT NULL DEFAULT 0 CHECK (run_only IN (0,1));",
+    # 22: a sub-task's number 5.1 is stored as plan_task_number=5 and plan_sub_number=1, so Task 5.1 and Task 5.10
+    # are two tasks of one plan; a finding's task number is split the same way. items is rebuilt with every row,
+    # id, index and foreign key kept, and existing rows get plan_sub_number=0 (migrate() runs it with foreign keys off).
+    _ITEMS_REBUILD.replace("risk IN ('low','high')", "risk IN ('low','medium','high')").replace(
+        "status IN ('todo','in_progress','in_review','done','blocked')",
+        "status IN ('todo','in_progress','in_review','in_qc','done','blocked','cancelled')").replace(
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n",
+        "    level TEXT CHECK (level IN ('low','medium','high')),\n"
+        "    plan_review TEXT CHECK (plan_review IN ('running','open','clean')),\n"
+        "    plan_review_findings INTEGER,\n"
+        "    plan_sub_number INTEGER NOT NULL DEFAULT 0,\n").replace(
+        "UNIQUE (plan_path, plan_task_number)", "UNIQUE (plan_path, plan_task_number, plan_sub_number)"
+    ).format(fill=", 0") + "\nALTER TABLE plan_review_findings ADD COLUMN sub_number INTEGER NOT NULL DEFAULT 0;",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

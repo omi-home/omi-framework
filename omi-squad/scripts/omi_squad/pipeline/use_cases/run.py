@@ -4,6 +4,7 @@ from . import merge
 from . import run_task as run_task_use
 from .review_plan import review_plan
 from .suite_after_merge import has_related, suite_after_merge, suite_key
+from ..domain.groups import refusal
 from ..domain.stops import ACTIVE, Stop, waits_for_main
 from ..ports import Ports
 from ...shared.domain.errors import ConfigError, InfraError, SquadError
@@ -27,9 +28,29 @@ def _free_unstarted(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     return stop
 
 
+def _infra_detail(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, InfraError) else f"{type(exc).__name__}: {exc}"
+
+
+def group_refusal(board, key: str) -> str | None:
+    """The refusal text for a group or a sub-task of a half done group, if any."""
+    item = board.show(key)
+    parent = board.show(item["parent"]) if item.get("parent") else None
+    return refusal(item, parent)
+
+
 def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one.
-    Refused, changing nothing, while another command holds it."""
+    Refused, changing nothing, while another command holds it or a group check refuses the item."""
+    try:
+        text = group_refusal(p.board, key)
+    except SquadError:
+        pass   # the pipeline meets the missing/deleted key again and stops as today
+    except Exception as exc:
+        return Stop(key, "infra", _infra_detail(exc))
+    else:
+        if text:
+            return Stop(key, "refused", text)
     handle = p.merge_lock.lock_live(f"live-{key}")
     if handle is None:
         return Stop(key, "refused", "another command is running this item")
@@ -54,7 +75,7 @@ def _guarded(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
         except SquadError:
             return stop
     except Exception as exc:   # InfraError or a dead worker: a stop, never a missing key in `stops`
-        stop = Stop(key, "infra", str(exc) if isinstance(exc, InfraError) else f"{type(exc).__name__}: {exc}")
+        stop = Stop(key, "infra", _infra_detail(exc))
         try:
             if p.runs.names(key, "run-*.json"):   # started work waits for main, like an infra Stop
                 return run_task_use._stop(p, sq, key, stop)

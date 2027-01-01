@@ -6,6 +6,7 @@ import re
 from pathlib import PurePath
 
 from ...shared.domain.errors import SquadError
+from ...shared.domain.kinds import is_group
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
 from ...shared.domain.squad_core import lint_command
@@ -86,16 +87,25 @@ def build(p: Ports, sq: Squad, key: str, branch: str) -> PurePath:
     """Write `runs/<KEY>/task.md` and `lint.json`; returns the host path of `task.md`."""
     item = p.board.show(key)   # dispatch has already run check_design
     parent = p.board.show(item["parent"]) if item["parent"] else None
+    group = parent if parent and is_group(parent) else None
+    if group:
+        feature = p.board.show(group["parent"]) if group.get("parent") else None
+    else:
+        feature = parent
     runs = runs_dir(sq, key)
-    copied = _copy_context(p, sq, [item] + ([parent] if parent else []), key)
+    copied = _copy_context(p, sq, [i for i in (item, group, feature) if i], key)
     plan_text = ""
     for target in _links(item, "plan")[:1]:
         plan_text = p.files.read_workspace(target) or ""
     findings = _unnamed(_findings(p, key), item)
     report = f"/runs/{key}/report.md"
     out = [f"# {key}: {item['title']}", "",
-           f"Branch: {branch} (already checked out in {'/ws/' + item['repo'] if item['repo'] else '/ws'})", "",
-           "## Task", "", (item.get("body") or "").strip(), ""]
+           f"Branch: {branch} (already checked out in {'/ws/' + item['repo'] if item['repo'] else '/ws'})", ""]
+    if group:
+        out += [f"## Part of {group['key']}: {group['title']}", "",
+                (group.get("body") or "").strip(), "",
+                f"The text above introduces all parts of {group['key']}. Your task is only the part below.", ""]
+    out += ["## Task", "", (item.get("body") or "").strip(), ""]
     if item.get("files"):
         out += ["## Files", "", "The gate checks this list; it wins over a Files block in the task text above.", "",
                 *[f"- {f['action']}: {f['path']}" for f in item["files"]], "",

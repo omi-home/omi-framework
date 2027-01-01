@@ -1,4 +1,4 @@
-import { containerDone, money } from "../model/board.js";
+import { containerDone, isGroup, money } from "../model/board.js";
 import { ICON, isLeaf } from "../model/labels.js";
 import { progress, why } from "../model/progress.js";
 import { esc } from "../../shared/model/html.js";
@@ -6,10 +6,13 @@ import { costOf, kindIcon, live, pill, progressHtml, tipLines, titled } from "./
 
 export const NO_EPIC = "~no-epic";
 
-export function leavesUnder(key, kids) {
-  const out = [];
-  for (const c of kids.get(key) || []) (isLeaf(c) ? out.push(c) : out.push(...leavesUnder(c.key, kids)));
-  return out;
+function costUnder(x, kids) {
+  let sum = isGroup(x) && x.status !== "cancelled" ? costOf(x) : 0;
+  for (const c of kids.get(x.key) || []) {
+    if (isLeaf(c)) sum += c.status !== "cancelled" ? costOf(c) : 0;
+    else sum += costUnder(c, kids);
+  }
+  return sum;
 }
 // Epics first, each with its FR/NFR/CR items and their tasks; everything without an epic under "No epic".
 export function renderHierarchy(items, snap, collapsed) {
@@ -29,7 +32,6 @@ export function renderHierarchy(items, snap, collapsed) {
     <span class="muted">${esc(c.milestone || "")}</span><span class="num">${money(costOf(c))}</span></div>`;
   const fold = (k, done) => { const v = choice.has(k) ? choice.get(k) : done(); shown.set(k, v); return v; };
   const container = (f, depth) => {
-    const under = leavesUnder(f.key, allKids).filter((c) => c.status !== "cancelled");
     const p = progress(f, snap.items);
     const folded = fold(f.key, () => containerDone(f));
     let html = `<div class="hrow feature item ${f.kind} ${depth ? `child d${depth}` : ""} ${folded ? "collapsed" : ""}" data-key="${esc(f.key)}">
@@ -39,7 +41,7 @@ export function renderHierarchy(items, snap, collapsed) {
       <span>${pill(f, undefined, undefined, tipLines(why(f, snap.items)))}</span>
       ${p.all ? progressHtml(p) : "<span></span><span></span>"}
       <span class="muted">${f.milestone ? `${ICON.flag} ${esc(f.milestone)}` : ""}</span>
-      <span class="num">${money(under.reduce((a, c) => a + costOf(c), 0))}</span></div>`;
+      <span class="num">${money(costUnder(f, allKids))}</span></div>`;
     if (!folded) for (const c of kids.get(f.key) || []) html += node(c, depth + 1);
     return html;
   };

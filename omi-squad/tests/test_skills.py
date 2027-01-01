@@ -77,6 +77,24 @@ class Skill(unittest.TestCase):
                 self.assertTrue(bullet.startswith("- When the packet has a `## Project Constraints` section,"),
                                 bullet[:80])
 
+    def test_the_skill_says_how_to_split(self):
+        # Catches: main running a split group, or handing over work whose Files miss earlier changes.
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        section = body.split("## Sending work back")[1].split("\n## ")[0]
+        paragraph = next(p for p in section.split("\n\n") if "split OMI-n" in p)
+        flat = " ".join(paragraph.split())
+        for term in ("wait for its stop line", "doc approve", "import-plan", "init",
+                     "add task --parent", "move <sub-task> --stage ready", "split OMI-n",
+                     "the `fix` command it prints", "every file changed so far", "pass its gate alone"):
+            self.assertIn(term, flat)
+        row = next(line for line in body.splitlines() if "max_attempts" in line)
+        self.assertIn("### Task 5.1", row)
+        self.assertIn("split OMI-n", row)
+        main = (PLUGIN / "templates" / "main" / "AGENTS.md").read_text(encoding="utf-8")
+        row = next(line for line in main.splitlines() if "max_attempts" in line)
+        self.assertIn("### Task 5.1", row)
+        self.assertIn("split OMI-n", row)
+
     def test_skill_documents_retry(self):
         # Catches: main not told a task stopped at max_attempts can be retried when the cause was outside it.
         _, body = _split(SKILL.read_text(encoding="utf-8"))

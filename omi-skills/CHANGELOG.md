@@ -1,3 +1,9 @@
+## 0.23.1 (2027-01-01)
+
+### Other
+
+- how to split a task or a bug
+
 ## 0.23.0 (2027-01-01)
 
 ### Features

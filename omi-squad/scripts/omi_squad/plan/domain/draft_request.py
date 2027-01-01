@@ -19,20 +19,21 @@ A `nit` is not written."""
 # A line number and later a severity with a colon, however it is written: `plan.md:120: **Bug**: `.
 _FINDING_LIKE = re.compile(r"[:L]\d+.*\b(bug|risk|q)\b\W{0,3}:", re.I)
 _NO_FINDINGS = re.compile(r"^\s*(?:- )?(?:\*\*)?No findings\.?(?:\*\*)?\.?\s*$", re.M)
-_TASK = re.compile(r"### Task (\d+):")
+_TASK = re.compile(r"### Task (\d+(?:\.\d+)?):")
 _PLAIN_FINDING = re.compile(
-    r"^(?:[-*] )?(?:\d+\. )?`?(plan\.md:L\d+(?:-L?\d+)?):?(?: \[Task \d+\])?:? "
+    r"^(?:[-*] )?(?:\d+\. )?`?(plan\.md:L\d+(?:-L?\d+)?):?(?: \[Task \d+(?:\.\d+)?\])?:? "
     r"(bug|risk|nit|q): (.*)$")
 
 
-def task_numbers(plan: str) -> list[int]:
+def task_numbers(plan: str) -> list[int | str]:
     """The number of each `### Task <n>:` heading, without those in code fences (fences as omi-board reads them)."""
     numbers, fenced = [], False
     for line in plan.splitlines():
         if line.lstrip().startswith("```"):
             fenced = not fenced
         elif not fenced and (found := _TASK.match(line)):
-            numbers.append(int(found.group(1)))
+            text = found.group(1)
+            numbers.append(text if "." in text else int(text))
     return numbers
 
 

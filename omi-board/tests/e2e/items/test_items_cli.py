@@ -337,6 +337,91 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("ready", out)
         self.assertNotIn("todo", out)
 
+    def test_add_a_sub_task_of_a_bug_with_files(self):
+        run_cli(self.root, "add", "bug", "Crash")
+        key = run_cli_json(self.root, "add", "task", "Fix it", "--parent", "OMI-1",
+                           "--file", "modify:a.py", "--file", "test:t.py")["key"]
+        shown = run_cli_json(self.root, "show", key)
+        self.assertEqual(shown["parent"], "OMI-1")
+        self.assertEqual(shown["files"], [{"action": "modify", "path": "a.py"},
+                                          {"action": "test", "path": "t.py"}])
+
+    def test_add_with_file_none(self):
+        code, out, err = run_cli(self.root, "add", "task", "T", "--file", "none")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("add: --file needs <create|modify|test>:<path>", err)
+        self.assertEqual(run_cli_json(self.root, "list"), [])
+
+    def test_a_bug_is_done_after_its_second_sub_task(self):
+        run_cli(self.root, "add", "bug", "Crash")
+        run_cli(self.root, "add", "task", "Part one", "--parent", "OMI-1")
+        run_cli(self.root, "add", "task", "Part two", "--parent", "OMI-1")
+        run_cli(self.root, "move", "OMI-2", "--status", "done")
+        self.assertNotEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+        run_cli(self.root, "move", "OMI-3", "--status", "done")
+        self.assertEqual(run_cli_json(self.root, "show", "OMI-1")["status"], "done")
+
+    def test_a_second_level_is_refused(self):
+        run_cli(self.root, "add", "task", "P")
+        run_cli(self.root, "add", "task", "S", "--parent", "OMI-1")
+        code, _, err = run_cli(self.root, "add", "task", "S2", "--parent", "OMI-2")
+        self.assertEqual(code, 1)
+        self.assertIn("only one level is allowed", err)
+
+    def test_hand_over_moves_the_findings(self):
+        run_cli(self.root, "add", "task", "Group", "--file", "modify:a.py")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
+        key = run_cli_json(self.root, "finding", "add", "--item", "OMI-1", "--file", "a.py",
+                           "--line", "1", "--severity", "nit", "--text", "nit in a.py")["keys"][0]
+        run_cli(self.root, "finding", "plan", key, "--item", "OMI-1")
+        code, out, err = run_cli(self.root, "hand-over", "OMI-1", "OMI-2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.strip(), "OMI-1 handed over to OMI-2")
+        found = run_cli_json(self.root, "finding", "show", key)
+        self.assertEqual((found["status"], found["fixed_by"]), ("planned", "OMI-2"))
+        self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "planned")], [key])
+        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")], [("a.py", "OMI-2")])
+        self.assertIn(("handed_over", None, "OMI-2"),
+                      [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")])
+        help_text = subprocess.run([sys.executable, str(SCRIPT), "hand-over", "--help"],
+                                   capture_output=True, text=True, check=True).stdout
+        self.assertIn("not for use by hand", " ".join(help_text.split()))
+
+        run_cli(self.root, "add", "task", "Other")
+        run_cli(self.root, "add", "task", "Sub2", "--parent", "OMI-3")
+        key2 = run_cli_json(self.root, "finding", "add", "--item", "OMI-3", "--file", "a.py",
+                            "--line", "2", "--severity", "nit", "--text", "nit in a.py")["keys"][0]
+        run_cli(self.root, "finding", "plan", key2, "--item", "OMI-3")
+        code, _, err = run_cli(self.root, "hand-over", "OMI-3", "OMI-4")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-3 has no started work to hand over", err)
+        found2 = run_cli_json(self.root, "finding", "show", key2)
+        self.assertEqual((found2["status"], found2["fixed_by"]), ("planned", "OMI-3"))
+
+    def test_hand_over_with_a_held_lock_changes_nothing(self):
+        run_cli(self.root, "add", "task", "Group", "--file", "modify:b.py")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
+        run_cli(self.root, "add", "task", "Other", "--file", "modify:a.py")
+        run_cli(self.root, "lock", "OMI-1")
+        run_cli(self.root, "lock", "OMI-3")
+        code, out, err = run_cli(self.root, "hand-over", "OMI-1", "OMI-2")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("locked: a.py (OMI-3)", err)
+        group = run_cli_json(self.root, "show", "OMI-1")
+        sub = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((group["status"], group["stage"]), ("todo", "waiting"))
+        self.assertEqual((sub["status"], sub["stage"]), ("todo", None))
+        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")],
+                         [("a.py", "OMI-3"), ("b.py", "OMI-1")])
+        group_events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("lock", None, "b.py"), group_events)
+        self.assertNotIn(("lock", "b.py", None), group_events)
+        sub_events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertEqual(sub_events, [("created", None, "Sub"), ("files", None, "a.py")])
+
     def test_epic_parent_rules(self):
         # Catches: a task hung straight under an epic, or an epic nested under something.
         run_cli(self.root, "add", "epic", "E")
@@ -529,7 +614,7 @@ class Items(unittest.TestCase):
         # Catches: cli.py _Parser.error matching any message containing --file (so `finding add
         # --file` with no value, or an unrecognized --file, exits 2/ConfigError instead of 1).
         self.assertEqual(run_cli(self.root, "finding", "add", "--file")[0], 1)
-        self.assertEqual(run_cli(self.root, "add", "task", "T", "--file", "x")[0], 1)
+        self.assertEqual(run_cli(self.root, "show", "OMI-1", "--file", "x")[0], 1)
 
     def test_epic_template_text_is_develops(self):
         expected = (
@@ -1004,8 +1089,36 @@ class Items(unittest.TestCase):
         plan = self._plan_cancelled_task()
         plan.write_bytes(b"\xff\xfe\n### Task 1: Alpha\n")
         code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_deleting_a_sub_task_still_in_the_plan_warns(self):
+        plan = self.root / "plan.md"
+        plan.write_text("### Task 5: Group\n\n### Task 5.1: Part\n", encoding="utf-8")
+        run_cli(self.root, "add", "task", "Part")
+        conn = sqlite3.connect(self.root / ".omi/board/board.db", isolation_level=None)
+        try:
+            conn.execute("UPDATE items SET plan_path='plan.md', plan_task_number=5, plan_sub_number=1"
+                         " WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
         self.assertEqual(code, 0, err)
-        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+        self.assertIn("OMI-1 is still Task 5.1 of plan.md: import-plan will create it again", err)
+
+    def test_delete_warns_nothing_for_a_feature_row_with_number_zero(self):
+        plan = self.root / "plan.md"
+        plan.write_text("### Task 0: Feature row\n", encoding="utf-8")
+        run_cli(self.root, "add", "task", "T")
+        conn = sqlite3.connect(self.root / ".omi/board/board.db", isolation_level=None)
+        try:
+            conn.execute("UPDATE items SET plan_path='plan.md', plan_task_number=0, plan_sub_number=0"
+                         " WHERE key='OMI-1'")
+        finally:
+            conn.close()
+        run_cli(self.root, "move", "OMI-1", "--status", "cancelled", "--reason", "dropped")
+        code, out, err = run_cli(self.root, "delete", "OMI-1", "--reason", "cleaning up")
+        self.assertEqual((code, err), (0, ""))
 
     def test_delete_backup_sqlite_error_exits_1_and_deletes_nothing(self):
         run_cli(self.root, "add", "task", "T")

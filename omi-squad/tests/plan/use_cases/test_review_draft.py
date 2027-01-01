@@ -181,6 +181,16 @@ class ReviewDraft(unittest.TestCase):
         self.assertEqual("line 3", self.stop().detail)
         self.assertEqual(tasks, self.repos.checked)
 
+    def test_a_closed_sub_task_is_not_checked(self):
+        tasks = [{"plan_task_number": 1, "status": "done", "repo": REPO},
+                 {"plan_task_number": "1.1", "status": "done", "repo": REPO}]
+        missing = [{"task": n, "line": f"line {n}"} for n in (1, "1.1", "1.2")]
+        self.build(Board(tasks=tasks, missing=missing),
+                   workspace={PLAN: "### Task 1: a\n### Task 1.1: b\n### Task 1.2: c\n"})
+        self.assertEqual("line 1.2", self.stop().detail)
+        self.assertEqual([*tasks, {"repo": REPO, "status": "todo", "plan_task_number": "1.2"}],
+                         self.repos.checked)
+
     def test_a_plan_not_imported_is_checked_whole(self):
         self.stop()
         self.assertEqual([{"repo": REPO, "status": "todo"}], self.repos.checked)

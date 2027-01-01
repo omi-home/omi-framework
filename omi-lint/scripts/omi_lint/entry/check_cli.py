@@ -8,6 +8,7 @@ skipped but the change is still judged.
 import argparse
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -102,7 +103,8 @@ def _print_summary(result: CheckResult, examples: int = 3, report_off: bool = Fa
             print(f"{name}: off (skills.{name})")
 
 
-def _run_plan(root: Path, plan_path: str, repo: str | None = None, tasks: set[int] | None = None) -> int:
+def _run_plan(root: Path, plan_path: str, repo: str | None = None,
+              tasks: set[int | str] | None = None) -> int:
     """`--plan PATH`: print one line per finding; exit 1 when there is one."""
     if repo in ("", ".", "./"):
         repo = None
@@ -243,7 +245,8 @@ def main(argv: list[str] | None = None, report_off: bool = False) -> int:
         return _run_task(Path(args.root), args.task, args)
     if args.plan:
         try:
-            task_set = {int(x) for x in args.tasks.split(",") if x.strip()} if args.tasks else None
+            task_set = ({x if re.fullmatch(r"\d+\.\d+", x) else int(x)
+                         for x in args.tasks.split(",") if x.strip()} if args.tasks else None)
             return _run_plan(Path(args.root), args.plan, repo=args.repo, tasks=task_set)
         except ConfigError as e:
             print(f"omi-check: {e}", file=sys.stderr)

@@ -258,6 +258,25 @@ class PlanCopyInMemory(unittest.TestCase):
         self.assertIn("no such plan file", str(raised.exception))
         self.assertIsNone(runs.read("OMI-1", "plan.md"))
 
+    def test_the_feature_when_the_first_task_is_a_sub_task(self):
+        # Catches: taking `tasks[0]["parent"]` (the group) as the feature when tasks start with a sub-task.
+        class SubTaskBoard(PlanBoard):
+            def tasks_of_plan(self, plan_rel):
+                return [{"key": "OMI-3", "parent": "OMI-2", "repo": "sandbox/api"},
+                        {"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api"}]
+
+        runs = FakeFiles(runs={"OMI-1": {}}, workspace={"docs/plans/p.md": "# Plan\n"})
+        board = SubTaskBoard()
+        p = pipeline_fake_ports(
+            board=board, state=FakeState({"OMI-1": {"base_sha": "b0"}, "OMI-2": {"base_sha": "b0"}}),
+            runs=runs, repos=FakeRepos("sandbox/api"),
+            containers=SimpleNamespace(remove_group=lambda owner: None),
+            release_suite=SimpleNamespace(full_suite=lambda sq, repo, owner: (False, "red")))
+        stop = review_plan(p, SimpleNamespace(base_branch="develop", constraints=None, apps=[]), "docs/plans/p.md")
+        self.assertEqual((stop.kind, stop.detail), ("suite_fail", "OMI-1: full suite fails on develop:\nred"))
+        self.assertEqual(board.calls[0], ("plan-review", "OMI-1", "none"))
+        self.assertEqual(runs.read("OMI-1", "plan.md"), "# Plan\n")
+
 
 RELATED_VERIFY = [{"run": "pytest -q", "related": {"run": "pytest -q {tests}", "match": "tests/**/test_*.py"}}]
 

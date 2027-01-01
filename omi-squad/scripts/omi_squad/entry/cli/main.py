@@ -60,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", help="resume on this engineer profile instead of the task's last one")
     p.add_argument("--retry", action="store_true",
                    help="a task stopped at max_attempts: reset its attempts and resume the engineer")
+    command("split", task_commands._cmd_split, "hand a stopped item's work over to its first sub-task").add_argument("key")
     p = command("review-draft", review_commands._cmd_review_draft,
                 "review a draft plan before its approval (background)")
     p.add_argument("plan")

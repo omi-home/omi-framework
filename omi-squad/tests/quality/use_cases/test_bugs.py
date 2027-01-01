@@ -47,6 +47,17 @@ class BugFiles(unittest.TestCase):
     def test_no_match_gives_the_union(self):
         self.assertEqual(len(bug_files(self._board(), "F-1", {"files": "nothing"})), 3)
 
+    def test_files_come_from_sub_tasks(self):
+        # Catches: a group (whose Files are emptied by plan import) hiding the sub-tasks' Files a bug needs.
+        items = [{"key": "F-1", "kind": "feature"},
+                 {"key": "G-1", "kind": "task", "status": "done", "parent": "F-1", "sub_tasks": ["S-1"],
+                  "files": [{"path": "group/only.py", "action": "modify"}]},
+                 {"key": "S-1", "kind": "task", "status": "done", "parent": "G-1",
+                  "files": [{"path": "a/path.py", "action": "modify"}]}]
+        board = SimpleNamespace(call=lambda *a, **k: items, show=lambda key: {"repo": "r"})
+        self.assertEqual([f["path"] for f in bug_files(board, "F-1", {"files": "a/path.py:169"})], ["a/path.py"])
+        self.assertEqual([f["path"] for f in bug_files(board, "F-1", {"files": "group/only.py"})], ["a/path.py"])
+
 
 class OpenQcBugs(unittest.TestCase):
     def test_title_is_the_one_create_bug_files(self):

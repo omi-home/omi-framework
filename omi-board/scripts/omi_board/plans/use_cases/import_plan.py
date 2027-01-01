@@ -3,6 +3,7 @@ item is identified by (plan path, task number), and a re-import changes only wha
 level, repo, parent, files, plan dependencies, plan links, plan feedback fixes, the `ui` label, and the feature's kind),
 never status, stage or assignee of an existing item. New tasks come in without a stage, even when the plan already
 started: main runs `init` again, which checks them against develop and marks them ready.
+`### Task <n>.<m>:` becomes a child of Task n's item, which is then a group whose status and stage follow its sub-tasks.
 The optional header lines `**Type:**` (feature kind), `**Epic:**` (the feature's parent) and
 `**Milestone:**` (feature and tasks) are owned by the plan only when present: without them, parent and milestone
 stay as they are.
@@ -12,6 +13,7 @@ from pathlib import PurePath
 
 from ...documents.domain.doc_paths import kind_of, norm
 from ...shared.domain.errors import BoardError
+from ...shared.domain.task_number import group_of, order
 from ..domain.plan_parser import PLAN_KINDS, parse_plan
 from ..ports import Ports
 
@@ -64,8 +66,8 @@ def _needs(task: dict, earlier: dict) -> bool:
     return any(path in paths and (action == "create" or path not in run_only) for action, path in earlier["files"])
 
 
-def _sync_dependencies(p: Ports, plan_rel: str, task_keys: dict[int, str], wanted: dict[int, set[int]],
-                       actor) -> set[str]:
+def _sync_dependencies(p: Ports, plan_rel: str, task_keys: dict[int | str, str],
+                       wanted: dict[int | str, set[int | str]], actor) -> set[str]:
     """Make dependencies between this plan's tasks equal `wanted`. A dependency on a task the plan no longer has is
     dropped too (else it would block forever); dependencies to items outside the plan stay."""
     owned = {r["id"]: (r["plan_task_number"], r["key"]) for r in p.plans.plan_tasks(plan_rel)}
@@ -77,11 +79,11 @@ def _sync_dependencies(p: Ports, plan_rel: str, task_keys: dict[int, str], wante
             current[number].add(owned[on_id][0])
     changed = set()
     for number, key in task_keys.items():
-        for on in sorted(current[number] - wanted[number]):
+        for on in sorted(current[number] - wanted[number], key=order):
             p.items.remove_dependency(key, key_of[on], actor)
             changed.add(key)
     for number, key in task_keys.items():
-        for on in sorted(wanted[number] - current[number]):
+        for on in sorted(wanted[number] - current[number], key=order):
             p.items.add_dependency(key, task_keys[on], actor)
             changed.add(key)
     return changed
@@ -212,9 +214,11 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
     result["repo"], result["tasks"] = repo, plan["tasks"]   # for the caller's files check; it removes them
 
     task_keys, wanted = {}, {}
-    for task in plan["tasks"]:
+    for task in sorted(plan["tasks"], key=lambda t: order(t["number"])):
+        group = group_of(task["number"])
+        parent = task_keys[group] if group is not None else feature
         key, created, did = _upsert(p, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
-                                    task["risk"], task["level"], repo, feature, milestone, actor,
+                                    task["risk"], task["level"], repo, parent, milestone, actor,
                                     fill_repo=inferred)
         did |= p.items.set_files(key, task["files"], actor, run_only=task["run_only"])
         did |= _sync_links(p, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
@@ -224,12 +228,12 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
         task_keys[task["number"]] = key
         wanted[task["number"]] = set(task["depends"]) | {
             earlier["number"] for earlier in plan["tasks"]
-            if earlier["number"] < task["number"] and _needs(task, earlier)}
+            if order(earlier["number"]) < order(task["number"]) and _needs(task, earlier)}
     changed |= _sync_dependencies(p, plan_rel, task_keys, wanted, actor) - set(result["created"])
 
     result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))
-    result["missing"] = sorted(r["plan_task_number"] for r in p.plans.plan_tasks(plan_rel)
-                               if r["plan_task_number"] not in numbers)
+    result["missing"] = sorted((r["plan_task_number"] for r in p.plans.plan_tasks(plan_rel)
+                                if r["plan_task_number"] not in numbers), key=order)
     doc_paths = _document_paths(p, plan_rel, spec, plan["tasks"])
     result["documents"] = (p.documents.sync(doc_paths, actor) if doc_paths
                            else {"added": [], "versioned": [], "missing": []})   # a plan outside docs/ has none

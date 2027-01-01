@@ -1,4 +1,5 @@
 from ...coordination.use_cases import live_signs as live_case, locks as locks_case, queue as queue_case
+from ...items.domain.groups import is_group
 from ...shared.domain.errors import BoardError
 from .. import wiring
 
@@ -29,6 +30,11 @@ def _cmd_queue(args, conn, root):
         return {"key": key}, key
     if not args.key:
         raise BoardError(f"queue {args.action} needs an item key")
+    if args.action == "add":
+        p = wiring.items_ports(conn)
+        row = p.items.get_item(args.key)
+        if is_group(row["kind"], p.items.child_statuses(row["id"])):
+            raise BoardError(f"{args.key} has sub-tasks: it is never merged itself")
     {"add": queue_case.queue_add, "requeue": queue_case.queue_requeue,
      "done": queue_case.queue_done}[args.action](wiring.coordination_ports(conn), args.key, args.actor)
     return {"key": args.key}, f"{args.key}: queue {args.action}"

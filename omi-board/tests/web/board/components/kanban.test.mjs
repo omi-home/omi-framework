@@ -60,3 +60,33 @@ test("a blocked card and a task at stage waiting carry the needs main badge", ()
     assert.match(html.slice(start, end), /<span class="badge needs-main">needs main<\/span>/);
   }
 });
+
+test("a waiting card shows how long it has been waiting for main", () => {
+  const since = new Date(Date.now() - 12 * 60000).toISOString();
+  const parked = it("OMI-5", { status: "in_review", stage: "waiting", stage_before: "review", stage_since: since });
+  const html = renderKanban([parked], { items: [parked] }, state);
+  const card = html.slice(html.indexOf(`data-key="OMI-5"`), html.indexOf("</article>"));
+  assert.match(card, /<span class="badge needs-main">needs main<\/span>/);
+  assert.match(card, new RegExp(`data-since="${since}"`));
+  assert.match(card, /> 12m<\/span>/);
+});
+
+test("a sub-task card names its group's key before the group's title, and the group has no card", () => {
+  const feature = it("OMI-1", { kind: "feature", title: "Feature one" });
+  const group = it("OMI-5", { parent: "OMI-1", title: "Group title", sub_tasks: ["OMI-6"] });
+  const sub = it("OMI-6", { parent: "OMI-5", title: "Sub one" });
+  const plain = it("OMI-7", { parent: "OMI-1", title: "Plain task" });
+  const items = [feature, group, sub, plain];
+  const html = renderKanban(items, { items }, state);
+  assert.equal(html.includes('data-key="OMI-5"'), false);
+  assert.match(html, /<div class="parent"><span class="mono">OMI-5<\/span> /);
+  assert.match(html, /<span class="mono">OMI-5<\/span> [^<]*<svg[^>]*>[\s\S]*?Group title<\/div>/);
+  const start = html.indexOf('data-key="OMI-6"');
+  const card = html.slice(start, html.indexOf("</article>", start));
+  assert.match(card, /<div class="parent"><span class="mono">OMI-5<\/span> /);
+  assert.match(card, /Group title<\/div>/);
+  const plainStart = html.indexOf('data-key="OMI-7"');
+  const plainCard = html.slice(plainStart, html.indexOf("</article>", plainStart));
+  const plainParent = plainCard.slice(plainCard.indexOf('<div class="parent">'), plainCard.indexOf("</div>", plainCard.indexOf('<div class="parent">')));
+  assert.doesNotMatch(plainParent, /class="mono"/);
+});

@@ -3,6 +3,7 @@ from omi_board.shared.domain.errors import BoardError
 KINDS = ("epic", "feature", "nfr", "change", "task", "bug", "chore")
 KIND_TAG = {"epic": "Epic", "feature": "FR", "nfr": "NFR", "change": "CR", "task": "Task", "bug": "Bug", "chore": "Chore"}
 EPIC_CHILD_KINDS = ("feature", "nfr", "change")
+TASK_KINDS = ("task", "bug", "chore")
 CLOSED_STATUSES = ("done", "cancelled")
 STATUSES = ("todo", "in_progress", "in_review", "in_qc", "done", "blocked", "cancelled")
 STAGES = ("ready", "running", "gate", "review", "merging", "done", "fixing", "waiting")

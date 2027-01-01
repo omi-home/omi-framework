@@ -1,5 +1,8 @@
 from omi_board.shared.adapters.sqlite.connection import transaction, update_row
 from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.domain.task_number import join
+
+from ..domain.catalog import TASK_KINDS
 
 
 class SqliteItems:
@@ -98,6 +101,15 @@ class SqliteItems:
     def has_agent_runs(self, item_id):
         return bool(self.conn.execute("SELECT 1 FROM agent_runs WHERE item_id=?", (item_id,)).fetchone())
 
+    def has_own_runs(self, item_id):
+        last = self.conn.execute(
+            "SELECT max(created_at) FROM item_events WHERE item_id=? AND field='handed_over'",
+            (item_id,)).fetchone()[0]
+        if last is None:
+            return self.has_agent_runs(item_id)
+        return bool(self.conn.execute(
+            "SELECT 1 FROM agent_runs WHERE item_id=? AND created_at > ?", (item_id, last)).fetchone())
+
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
 
@@ -187,7 +199,7 @@ class SqliteItems:
 
     def readiness_rows(self):
         rows = self.conn.execute(
-            "SELECT i.id, i.number, i.key, i.kind, i.status, p.key FROM items i "
+            "SELECT i.id, i.number, i.key, i.kind, i.status, i.stage, p.key FROM items i "
             "LEFT JOIN items p ON p.id=i.parent_item_id WHERE i.project_id=1 AND NOT EXISTS "
             "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
         ).fetchall()
@@ -198,9 +210,9 @@ class SqliteItems:
             "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
         ):
             deps.setdefault(item_id, []).append(dep_key)
-        return [{"key": key, "number": number, "kind": kind, "status": status,
+        return [{"key": key, "number": number, "kind": kind, "status": status, "stage": stage,
                  "parent": parent, "depends_on": deps.get(item_id, [])}
-                for item_id, number, key, kind, status, parent in rows]
+                for item_id, number, key, kind, status, stage, parent in rows]
 
     def item_dict(self, row, full=False):
         from ..domain.catalog import effective_level
@@ -210,7 +222,9 @@ class SqliteItems:
             "status": row["status"], "stage": row["stage"], "priority": row["priority"],
             "assignee": row["assignee"], "risk": row["risk"], "level": row["level"],
             "effective_level": effective_level(row["level"], row["risk"]), "estimate": row["estimate"],
-            "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
+            "repo": row["repo_path"],
+            "plan_task_number": None if row["plan_task_number"] is None
+                                else join(row["plan_task_number"], row["plan_sub_number"]),
             "parent": self.key_of(row["parent_item_id"]), "milestone": self.milestone_name(row["milestone_id"]),
             "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
             "files": [{"action": r[0], "path": r[1], **({"run_only": True} if r[2] else {})} for r in self.files_of(iid)],
@@ -226,6 +240,11 @@ class SqliteItems:
             "plan_review": None if row["plan_review"] is None else
                            {"state": row["plan_review"], "findings": row["plan_review_findings"]},
         }
+        if row["kind"] in TASK_KINDS:
+            data["sub_tasks"] = [r[0] for r in self.conn.execute(
+                "SELECT key FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
+                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)"
+                " ORDER BY plan_sub_number=0, plan_sub_number, number", (iid,))]
         if full:
             data["body"] = row["body"]
         return data
@@ -242,6 +261,31 @@ class SqliteItems:
         return [row[0] for row in self.conn.execute(
             "SELECT depends_on_item_id FROM item_dependencies WHERE item_id=?", (item_id,)
         )]
+
+    def waiting_on(self, item_id, moved=None):
+        row = self.conn.execute("SELECT kind, parent_item_id FROM items WHERE id=?", (item_id,)).fetchone()
+        child_exclude = None
+        parent_id = row["parent_item_id"]
+        if moved is not None:
+            moved_id, old_id, new_id = moved
+            if item_id == old_id:
+                child_exclude = moved_id
+            if item_id == moved_id:
+                parent_id = new_id
+        ids = self.dependencies(item_id)
+        if row["kind"] in TASK_KINDS:
+            sql = ("SELECT id FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
+                   "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)")
+            params = [item_id]
+            if child_exclude is not None:
+                sql += " AND id!=?"
+                params.append(child_exclude)
+            ids += [r[0] for r in self.conn.execute(sql, params)]
+        if parent_id is not None:
+            parent = self.conn.execute("SELECT kind FROM items WHERE id=?", (parent_id,)).fetchone()
+            if parent["kind"] in TASK_KINDS:
+                ids += self.dependencies(parent_id)
+        return list(dict.fromkeys(ids))
 
     def add_dependency(self, item_id, depends_on_id, remove):
         sql = "DELETE FROM item_dependencies WHERE item_id=? AND depends_on_item_id=?" if remove else "INSERT OR IGNORE INTO item_dependencies(item_id,depends_on_item_id) VALUES (?,?)"

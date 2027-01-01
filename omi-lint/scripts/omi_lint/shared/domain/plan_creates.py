@@ -4,7 +4,7 @@ the Files block, while the plan import refuses that plan.
 """
 import re
 
-_TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
+_TASK = re.compile(r"^### Task (\d+(?:\.\d+)?):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
 _NO_TEST = re.compile(r"\(no test:\s*[^)\s][^)]*\)", re.IGNORECASE)
@@ -63,11 +63,13 @@ def _separators_only(text: str) -> bool:
     return not re.sub(r"\band\b", " ", text).strip(" ,\t")
 
 
-def parse_creates(plan_text: str) -> list[tuple[int, str, bool]]:
+def parse_creates(plan_text: str) -> list[tuple[int | str, str, bool]]:
     """(task number, created path, has a `(no test: <reason>)` note) for every `- Create:`
-    in a task's **Files:** block. The note covers every path of its bullet."""
-    found: list[tuple[int, str, bool]] = []
-    task = 0
+    in a task's **Files:** block. The note covers every path of its bullet. A task with
+    sub-tasks creates nothing, as omi-board takes no Files from a group."""
+    found: list[tuple[int | str, str, bool]] = []
+    groups: set[int] = set()
+    task: int | str = 0
     in_task = False
     in_files = False
     for line, fenced in _unfenced(plan_text.lstrip("\ufeff").splitlines()):
@@ -77,7 +79,12 @@ def parse_creates(plan_text: str) -> list[tuple[int, str, bool]]:
         if _HEADING.match(line):
             in_files = False
             if m := _TASK.match(line):
-                task, in_task = int(m.group(1)), True
+                number = m.group(1)
+                if "." in number:
+                    task, in_task = number, True
+                    groups.add(int(number.split(".", 1)[0]))
+                else:
+                    task, in_task = int(number), True
             else:
                 in_task = False
             continue
@@ -99,4 +106,4 @@ def parse_creates(plan_text: str) -> list[tuple[int, str, bool]]:
         if line[:1].isspace():
             continue   # an indented continuation of a bullet
         in_files = False
-    return found
+    return [row for row in found if row[0] not in groups]

@@ -1,3 +1,4 @@
+import { isGroup } from "./board.js";
 import { shownStatus, STATUS_LABEL } from "./labels.js";
 
 const ORDER = ["blocked", "in_progress", "in_review", "in_qc", "waiting", "ready", "done"];
@@ -7,7 +8,7 @@ export function progress(item, items) {
   const done = kids.filter((x) => x.status === "done").length;
   const part = kids.filter((x) => ["in_progress", "in_review", "in_qc"].includes(x.status)).length;
   const all = kids.length;
-  if (item.kind === "epic" || !item.has_plan) return { done, part, all, review: null, qc: null };
+  if (item.kind === "epic" || isGroup(item) || !item.has_plan) return { done, part, all, review: null, qc: null };
   const state = item.plan_review?.state;
   let review = "";
   let qc = "";

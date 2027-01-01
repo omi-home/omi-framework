@@ -67,6 +67,13 @@ class TaskSize(unittest.TestCase):
         interfaces = _rules(12) + ["```python", "- `f13()`", "* `f14()`", "```"]
         self.assertEqual(size_warnings(_plan(_sources(1), interfaces)), [])
 
+    def test_a_group_has_no_size(self):
+        plan = parse_plan(
+            "# P Plan\n\n### Task 5: A group\n\n**Files:**\n- Modify: `pkg/f.py`\n\n"
+            "**Interfaces:**\n" + "\n".join(_rules(13)) + "\n\n"
+            "### Task 5.1: A part\n\n**Files:**\n- Modify: `pkg/g.py`\n")
+        self.assertEqual(size_warnings(plan), [])
+
     def test_warnings_are_in_task_order_and_only_for_oversized_tasks(self):
         plan = {
             "tasks": [

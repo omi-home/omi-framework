@@ -269,6 +269,28 @@ class PlanVerdict(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("internal/store", out)
 
+    def test_tasks_takes_a_sub_task(self):
+        # Catches: `--tasks 5.1` not naming a sub-task, or a finding of 5.1 leaking into `--tasks 5`.
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "go"}], "architecture": True},
+                            {"api/go.mod": f"module {MOD}\n"})
+        plan_file = Path(self.tmp) / "plan.md"
+        plan_file.write_text(
+            "# Plan\n\n### Task 5: Group\n\n**Files:**\n- Create: `api/a.go`\n\n"
+            "### Task 5.1: Part\n\n**Files:**\n- Create: `api/b.go`\n\n"
+            "### Task 6: Next\n\n**Files:**\n"
+            "- Create: `api/internal/orders/domain/order.go` (no test: types)\n", encoding="utf-8")
+        code, out = run_main(["--root", str(root), "--plan", str(plan_file), "--tasks", "5"])
+        self.assertEqual(code, 0, out)
+        for tasks in ("5.1", "5,5.1,6"):
+            with self.subTest(tasks=tasks):
+                code, out = run_main(["--root", str(root), "--plan", str(plan_file), "--tasks", tasks])
+                self.assertEqual(code, 1, out)
+                self.assertEqual(len(out.strip().splitlines()), 1, out)
+                self.assertIn("Task 5.1: api/b.go: outside the feature layout", out)
+        for bad in ("x", "5.x", "5.1.2"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run_main(["--root", str(root), "--plan", str(plan_file), "--tasks", bad])
+
 
 class Baseline(unittest.TestCase):
     def setUp(self):

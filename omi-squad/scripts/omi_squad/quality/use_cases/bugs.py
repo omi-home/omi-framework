@@ -1,6 +1,7 @@
 """Bugs for FAIL rows: their Files from the feature's done tasks, one open bug per failed criterion."""
 import re
 
+from ...shared.domain.kinds import is_group, owner_of
 from ..ports import Board
 
 
@@ -12,8 +13,11 @@ def bug_files(board: Board, feature_key: str, row: dict | None = None) -> list[d
     """Files for a FAIL bug: the done task under the feature owning the most paths found in the row's files cell (the later on a tie);
     else the union of the done tasks' Files; None when no done task has Files."""
     repo = _repo_of(board, feature_key)
-    tasks = [i for i in board.call("list", "--repo", repo)
-             if i.get("parent") == feature_key and i.get("kind") in ("task", "bug", "chore")
+    items = board.call("list", "--repo", repo)
+    by_key = {i["key"]: i for i in items}
+    tasks = [i for i in items
+             if not is_group(i) and owner_of(i, by_key) == feature_key
+             and i.get("kind") in ("task", "bug", "chore")
              and i.get("status") == "done" and i.get("files")]
     if not tasks:
         return None

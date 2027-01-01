@@ -47,6 +47,7 @@ test missing from both.
 - A task has 1-4 source files (tests and documents do not count) and about 12 rules in
   its Interfaces; above that, split it, or give the reason on a `**Size:** <reason>` line:
   `files-check` warns with both numbers and the line silences it.
+- A task that turns out too big gets `### Task 5.1:`, `### Task 5.2:` below it, one level only; the text of Task 5 stays as their common introduction, its Files move to the sub-tasks; what depends on Task 5 waits for all of them; never renumber.
 - A task that fixes a feedback report on the board names it in a line `**Fixes:** FB-81, FB-90`, and the report closes when the task is done.
 - A medium or high task lists its error and edge cases as a table, input to result; each
   row is a test, and each message is given word for word.
