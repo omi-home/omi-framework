@@ -132,6 +132,29 @@ class Main(unittest.TestCase):
         self.assertEqual(called, ["image"])   # built before the lock, so before the refusal
         self.assertEqual([f.name for f in folder.iterdir()], ["fix-1.md"])
 
+    def test_gate_and_fix_refuse_a_group(self):
+        # Catches: `gate` or `fix` taking a lock, building an image or copying a message for a group that
+        # must never run itself.
+        root = make_root(self.tmp / "ws")
+        message = root / "answer.md"
+        message.write_text("go on\n", encoding="utf-8")
+        board = mock.Mock()
+        board.show.return_value = {"key": "OMI-5", "kind": "task", "stage": "ready", "status": "todo",
+                                   "parent": "OMI-1", "sub_tasks": ["OMI-7", "OMI-8"]}
+        ports = mock.Mock(merge_lock=FakeMergeLock())
+        with mock.patch.object(task_commands, "BoardClient", return_value=board), \
+                mock.patch.object(task_commands.settings_file, "load", return_value=object()), \
+                mock.patch.object(task_commands.docker_images, "ensure_image") as image, \
+                mock.patch.object(task_commands.wiring, "pipeline_ports", return_value=ports):
+            gate_code, gate_out, _ = run_cli(root, "gate", "OMI-5")
+            fix_code, fix_out, _ = run_cli(root, "fix", "OMI-5", str(message))
+        text = "it has sub-tasks: run them instead: OMI-7, OMI-8"
+        self.assertEqual((gate_code, fix_code), (10, 10))
+        self.assertEqual(gate_out.strip(), f"OMI-5 refused: {text}")
+        self.assertEqual(fix_out.strip(), f"OMI-5 refused: {text}")
+        image.assert_not_called()
+        self.assertFalse((root / ".omi" / "squad" / "runs" / "OMI-5" / "fix-1.md").exists())
+
     def test_usage_errors_exit_1(self):
         root = make_root(self.tmp / "ws")
         self.assertEqual(run_cli(root)[0:3:2], (1, "omi-squad: no command; see --help\n"))

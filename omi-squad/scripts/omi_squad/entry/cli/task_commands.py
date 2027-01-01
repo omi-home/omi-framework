@@ -6,6 +6,7 @@ from pathlib import Path
 from .. import wiring
 from ...agents.domain.report import Outcome
 from ...agents.use_cases.collect import collect as agents_collect
+from ...pipeline.domain.groups import refusal
 from ...pipeline.domain.stops import Stop, needs_main, stage_before_wait
 from ...pipeline.use_cases import run as run_use
 from ...pipeline.use_cases.gate import gate
@@ -53,6 +54,13 @@ def _cmd_run(args, root):
     return _run_out(args, run_use.run, wiring.pipeline_ports(sq, board), sq, keys, profile=args.profile, model=args.model, effort=args.effort)
 
 
+def _group_refusal(board, key):
+    """The refusal text for a group or a sub-task of a half done group, if any."""
+    item = board.show(key)
+    parent = board.show(item["parent"]) if item.get("parent") else None
+    return refusal(item, parent)
+
+
 def _cmd_fix(args, root):
     sq, board = settings_file.load(root), BoardClient(root)
     if args.profile and args.profile not in sq.profiles:
@@ -61,6 +69,9 @@ def _cmd_fix(args, root):
     source = source if source.is_absolute() or source.exists() else root / source
     if not source.is_file():
         raise SquadError(f"{args.file}: no such file")
+    text = _group_refusal(board, args.key)
+    if text:
+        return _refused(args.key, text)
     p = wiring.pipeline_ports(sq, board)
     docker_images.ensure_image(sq)   # a build here, not between this lock and the one `run` takes
     handle = p.merge_lock.lock_live(f"live-{args.key}")
@@ -82,9 +93,9 @@ def _cmd_fix(args, root):
                     message_file=f"/runs/{args.key}/{source.name}")
 
 
-def _refused(key):
-    """What `run` prints for an item another live command holds."""
-    return _stops_out([Stop(key, "refused", "another command is running this item")])
+def _refused(key, text="another command is running this item"):
+    """What `run` prints for an item another live command holds, or that a group check refuses."""
+    return _stops_out([Stop(key, "refused", text)])
 
 
 def _cmd_gate(args, root):
@@ -95,6 +106,9 @@ def _cmd_gate(args, root):
     reports (half-done work is resumed with `run`, never sent to review); a `blocked` item never goes on.
     Refused, changing nothing, while another command holds the item's live lock."""
     sq, board = settings_file.load(root), BoardClient(root)
+    text = _group_refusal(board, args.key)
+    if text:
+        return _refused(args.key, text)
     if any(r["key"] == args.key for r in board.queue("list")):
         raise SquadError(f"{args.key} is in the merge queue: run merge")
     p = wiring.pipeline_ports(sq, board)
