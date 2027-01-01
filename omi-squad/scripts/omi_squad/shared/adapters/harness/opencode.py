@@ -16,7 +16,8 @@ names: check it when VERSION changes.
 
 OpenCode works out a run's cost from the price list in `~/.cache/opencode/models.json`; a container that has none starts with
 the list built into OpenCode, where a new model costs 0, and has the right one only from its second start. `|| true`: without a
-network the image still builds and only the cost of new models is missing."""
+network the image still builds and only the cost of new models is missing. OpenCode creates `/tmp/opencode` at every start and
+tells the agent to use it, so the root-owned folder left by the build is removed here and the first start as `node` makes its own."""
 import json
 import re
 import shutil
@@ -35,7 +36,7 @@ PROTOCOL = "openai-chat"
 VERSION = "1.19.6"
 IMAGE_LAYER = f"ARG OPENCODE_VERSION={VERSION}\n" + """RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
 RUN npm install -g opencode-ai@${OPENCODE_VERSION}
-RUN XDG_CACHE_HOME=/home/node/.cache opencode models --refresh > /dev/null || true
+RUN XDG_CACHE_HOME=/home/node/.cache opencode models --refresh > /dev/null || true; rm -rf /tmp/opencode
 RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
     && chown -R node:node /home/node /opt/omi/opencode
 """
