@@ -1,3 +1,18 @@
+## 0.31.0 (2027-01-01)
+
+### Features
+
+- give the plan review the plan's designs
+
+### Fixes
+
+- leave out the designs of cancelled tasks in a plan review
+- end a killed run at a split and refuse a split across repos
+
+### Other
+
+- (F-364) note a killed run's end in split's docstring
+
 ## 0.30.0 (2027-01-01)
 
 ### Features

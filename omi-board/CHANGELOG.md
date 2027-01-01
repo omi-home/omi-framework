@@ -1,3 +1,22 @@
+## 0.30.0 (2027-01-01)
+
+### Features
+
+- stop new runs on a subscription at the quota threshold
+- add the quota_stop setting
+
+### Fixes
+
+- leave out the designs of cancelled tasks in a plan review
+- (F-363) drop the threshold clause from the Accounts note
+- drop dead threshold-reset branch and tighten rest_of
+- keep a sub-task in the repo of its group
+
+### Other
+
+- (F-356) share the profiles board helper
+- (F-355) drop the unused default clock in profilesBoard
+
 ## 0.29.0 (2027-01-01)
 
 ### Features
