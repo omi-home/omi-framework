@@ -1,9 +1,12 @@
 """omi_board.profiles.use_cases.pick: the account a run uses, pinned or by role + level."""
 import json
+import os
 import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from helpers import make_root
 
@@ -519,6 +522,20 @@ class Pick(unittest.TestCase):
         self.profiles(add_profile, "reviewer2", "reviewer", "opus", "high", "t", level="high")
         self.assertEqual(pick_for(self.p, "reviewer", "high", now)["profile"], "reviewer2")
         self.assertEqual(pick_for(self.p, "reviewer", "high", later)["profile"], "reviewer")
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "no time.tzset on Windows")
+    def test_pick_for_off_hours_follows_local_zone(self):
+        # Catches: off hours judged in UTC instead of the computer's local time.
+        self.sub("A")
+        self.profiles(remove_profile, "engineer-low", "t")
+        self.profiles(add_profile, "a", "engineer", "sonnet", "low", "t", level="low", off_hours=OFF_HOURS)
+        with mock.patch.dict(os.environ, {"TZ": "XXX-7"}):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            with self.assertRaises(BoardError) as caught:
+                pick_for(self.p, "engineer", "low", "2027-01-04T02:00:00Z")
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level low can run; a: off hours until 11:00")
 
     def test_pick_ignores_off_hours(self):
         # Catches: a fix round or `run --profile` refusing a profile inside its off hours.
