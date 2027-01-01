@@ -22,6 +22,7 @@ def next_profile(p: Ports, key: str) -> str | None:
     """The profile the coming counted round must run on; None leaves the pick as today."""
     last = p.agents.last_run(key, "engineer") or {}
     rows = p.board.call("agent-run", "list", key)["runs"]
+    # shortcut: a run that hangs after a valid report has outcome "error", so its failure is charged to the profile of the last "ok" run, or to none; charge its own profile when one hangs again and again.
     name = next((row["profile"] for row in reversed(rows)
                  if row.get("slot") == "engineer" and row.get("outcome") == "ok" and row.get("profile")), None)
     if not name:

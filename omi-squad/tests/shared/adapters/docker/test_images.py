@@ -27,7 +27,7 @@ LAYER = "RUN echo other-harness-layer"
 EMPTY_SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
 ENGINEER_VERIFY_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
                         "command at the end of your task packet's `## Files` section, read the output, and only "
-                        "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
+                        "then say done, fixed or passing. The squad runs the full suites: do not run them.")
 
 
 def other_harness(case):

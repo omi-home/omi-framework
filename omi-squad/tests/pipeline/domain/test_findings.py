@@ -140,6 +140,20 @@ class ClosedFindings(unittest.TestCase):
         line = "- a.go:L9: risk: no limit — fixed"
         self.assertEqual(self._counts(line), [])
 
+    def test_ending_marker_closes_whatever_the_text_says(self):
+        # Catches: `never closed` in the finding text read as open though the line ends in `— fixed`.
+        for line in ("- a.go:L9: risk: rows are never closed — fixed",
+                     "- a.go:L9: risk: rows are never closed (fixed)."):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [])
+
+    def test_open_text_at_the_end_is_not_a_marker(self):
+        for line in ("- a.go:L9: risk: rows are never closed",
+                     "- a.go:L9: risk: the leak — not fixed",
+                     "- a.go:L9: risk: the leak — still open"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [("risk", line)])
+
 
 class NewFindings(unittest.TestCase):
     def test_new_findings_severity(self):

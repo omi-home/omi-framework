@@ -9,7 +9,7 @@ from omi_squad.shared.domain.errors import ConfigError
 REAL = Path(__file__).resolve().parents[4] / "omi-skills" / "core" / "core.md"
 ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
                  "command at the end of your task packet's `## Files` section, read the output, and only "
-                 "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
+                 "then say done, fixed or passing. The squad runs the full suites: do not run them.")
 
 
 class SquadCore(unittest.TestCase):
@@ -18,7 +18,7 @@ class SquadCore(unittest.TestCase):
 
     def test_engineer_core_has_the_squads_verify_line(self):
         # Catches: a squad engineer reading the host's full-suite verify command (or the literal
-        # `{verify}` placeholder) instead of being told to leave the full suites to the gate.
+        # `{verify}` placeholder) instead of being told to leave the full suites to the squad.
         result = squad_core_mod.squad_core(self.core, "engineer")
         lines = result.splitlines()
         self.assertIn(ENGINEER_LINE, lines)

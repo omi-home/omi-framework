@@ -428,6 +428,24 @@ class CleanCompose(HostDockerCase):
         self.assertEqual(host.clean("OMI-9"), [line])
         self.assertEqual(host.clean("OMI-9"), [line])
 
+    def test_a_container_that_stays_is_named_in_that_answer_only(self):
+        # Catches: a Compose container's failed removal kept and named by the next clean though it went.
+        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
+        refused = ("docker", "rm", "-f", "-v")
+        self.fake.answers = {refused: (1, ""), **self.fake.answers}
+        self.assertEqual(host.clean("OMI-9"), ["not removed: container c1-name: docker rm failed"])
+        del self.fake.answers[refused]
+        self.assertEqual(host.clean("OMI-9"), [])
+
+    def test_a_volume_that_stays_is_named_once_in_both_answers(self):
+        # Catches: a volume's failed removal dropped from the Compose lines the next clean returns.
+        host = self.stacks(("c1", "app", docker_path(self.scratch)), before=("bridge",))
+        refused = ("docker", "volume", "rm")
+        self.fake.answers = {refused: (1, ""), **self.fake.answers}
+        line = "not removed: volume app_data: docker volume failed"
+        self.assertEqual(host.clean("OMI-9"), [line])
+        self.assertEqual(host.clean("OMI-9"), [line])
+
 
 if __name__ == "__main__":
     unittest.main()

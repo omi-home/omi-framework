@@ -2,7 +2,7 @@
 from datetime import datetime
 from unittest import mock
 
-from fake_squad import PipelineBase, add_account
+from fake_squad import PipelineBase, add_account, off_now
 from helpers import STREAM_LIMIT, run_cli
 from omi_squad.pipeline.domain.stops import needs_main
 from omi_squad.pipeline.use_cases import run_task
@@ -74,17 +74,13 @@ class Quota(PipelineBase):
         days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         return days[(datetime.now().weekday() + offset) % 7]
 
-    def _off_now(self):
-        """Local hours off at any hour: <yesterday>-<tomorrow> 00:00-24:00."""
-        return f"{self._days(-1)}-{self._days(1)} 00:00-24:00"
-
     def _not_off_now(self):
         """Local hours that never hold today: <today+3>-<today+4> 00:00-24:00."""
         return f"{self._days(3)}-{self._days(4)} 00:00-24:00"
 
     def test_only_low_engineer_in_off_hours_stops_quota_with_the_command(self):
         self.board.call("squad-config", "profile", "edit", "engineer-low",
-                        "--off-hours", self._off_now())
+                        "--off-hours", off_now())
         stops = run(self.ports(), self.sq, ["OMI-2"])
         self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
         self.assertRegex(stops[0].detail,
@@ -98,7 +94,7 @@ class Quota(PipelineBase):
 
     def test_the_named_command_runs_a_profile_inside_its_off_hours(self):
         self.board.call("squad-config", "profile", "edit", "engineer-low",
-                        "--off-hours", self._off_now())
+                        "--off-hours", off_now())
         code, out, err = run_cli(self.sq.root, "run", "OMI-2", "--profile", "engineer-low")
         self.assertEqual(code, 0, f"{out}\n{err}")
         rows = self.board.call("agent-run", "list", "OMI-2")["runs"]
@@ -115,7 +111,7 @@ class Quota(PipelineBase):
 
         def gate(*args, **kwargs):
             self.board.call("squad-config", "profile", "edit", "engineer-low",
-                            "--off-hours", self._off_now())
+                            "--off-hours", off_now())
             return real_gate(*args, **kwargs)
 
         with mock.patch.object(run_task, "gate", gate):

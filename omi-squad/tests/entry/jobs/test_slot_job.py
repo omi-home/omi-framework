@@ -1,6 +1,7 @@
 """slot_job.py on real git repos: the same script runs inside the containers."""
 import subprocess
 import unittest
+from pathlib import Path
 
 from helpers import JobRepos, commit, git, job
 
@@ -21,6 +22,14 @@ class SlotJob(JobRepos):
 
     def _prepare(self, path, *extra):
         return job("slot_job", "prepare", "--repo", path, "--hub", self.hub, "--branch", "task/OMI-1", *extra)
+
+    def _dev(self) -> Path:
+        """A clone of the hub's develop branch with a git identity, for a commit outside a slot."""
+        dev = self.tmp / "dev"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub), str(dev)], check=True)
+        git(dev, "config", "user.name", "dev")
+        git(dev, "config", "user.email", "dev@localhost")
+        return dev
 
     def test_prepare_keep_work_pushes_a_commit_the_hub_has_no_branch_for(self):
         # Catches: a rerun's prepare dropping commits never pushed (an infra/quota stop) because the hub
@@ -175,10 +184,7 @@ class SlotJob(JobRepos):
     def test_finish_in_a_stopped_am_still_pushes_the_leftovers(self):
         # Catches: `rebase-apply` alone read as a rebase, so a stopped `git am` pushes no leftovers.
         path, _ = self.clone("OMI-1")
-        dev = self.tmp / "dev"
-        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub), str(dev)], check=True)
-        git(dev, "config", "user.name", "dev")
-        git(dev, "config", "user.email", "dev@localhost")
+        dev = self._dev()
         commit(dev, {"b.txt": "theirs\n"}, "feat: patch")
         patch = self.tmp / "p.patch"
         patch.write_text(git(dev, "format-patch", "--stdout", "-1") + "\n", encoding="utf-8")
@@ -243,10 +249,7 @@ class SlotJob(JobRepos):
         commit(path, {"a.txt": "mine\n"}, "feat: one")
         commit(path, {"c.txt": "c\n"}, "feat: two")
         head = git(path, "rev-parse", "HEAD")
-        dev = self.tmp / "dev"
-        subprocess.run(["git", "clone", "-q", "-b", "develop", str(self.hub), str(dev)], check=True)
-        git(dev, "config", "user.name", "dev")
-        git(dev, "config", "user.email", "dev@localhost")
+        dev = self._dev()
         commit(dev, {"a.txt" if conflict else "b.txt": "theirs\n"}, "feat: elsewhere")
         git(dev, "push", "-q")
         git(path, "fetch", "-q", "origin")

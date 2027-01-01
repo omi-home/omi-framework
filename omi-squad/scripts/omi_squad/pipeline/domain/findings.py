@@ -17,17 +17,23 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "
 _CLOSED_WORD = r"(?:fixed|closed|answered)"
 _CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
-_CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}\b[\s.!?,;:)*\]'\"]*$", re.I)
+_CLOSED_END = re.compile(
+    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\b[^)]*\)|\b{_CLOSED_WORD}\b)"
+    r"[\s.!?,;:)*\]'\"]*$", re.I)
+_OPEN_END = re.compile(
+    rf"\b(?:(?:not\s+yet|not|never)\s+{_CLOSED_WORD}|still\s+open)\b[\s.!?,;:)*\]'\"]*$", re.I)
 _NOT_CLOSED = re.compile(r"\b(?:(?:not\s+yet|not|never)\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
 
 
 def _closed(line: str) -> bool:
     """True when a line marks a finding as fixed, closed or answered rather than still open."""
-    if _NOT_CLOSED.search(line):
-        return False
     found = FINDING.match(line)
     tail = line[found.end():] if found else line
-    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail) or _CLOSED_LAST.search(line))
+    if _OPEN_END.search(line):
+        return False
+    if _CLOSED_END.search(tail):
+        return True
+    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail)) and not _NOT_CLOSED.search(line)
 
 
 def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:

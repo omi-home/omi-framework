@@ -156,16 +156,22 @@ class HostDocker:
         its folder gone or not, and its lines on them replace the first call's. A failed listing raises and keeps the
         folder: a later run finds the labels by it. The Compose stacks started from the folder go first: they carry no
         workspace label. Their volumes and networks go only when the run's `record` exists and does not name them;
-        nothing of them is tried again, but the Compose lines of every earlier call of this object for the key come
-        back too, each once."""
+        nothing of them is tried again, and the Compose lines of every earlier call of this object for the key come
+        back too, each once, except lines starting `not removed: container `, which are only in the answer of the
+        call that made them."""
         scratch = Path(qc_work_dir(self.sq, key))
         labels = self._labels.setdefault(key, set())
         labels.update(label_of(docker_path(Path(parent)))
                       for parent, dirs, _ in os.walk(scratch) if ".omi" in dirs)
         lines = self._compose_lines.setdefault(key, [])
-        lines += [line for line in _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key))
-                  if line not in lines]
+        composed = _clean_compose(PurePosixPath(docker_path(scratch)), self._recorded(key))
         stayed = list(lines)
+        for line in composed:
+            if line in stayed:
+                continue
+            stayed.append(line)
+            if not line.startswith("not removed: container "):
+                lines.append(line)
         for kind, (_, _, remove) in KINDS.items():
             for squad in sorted(labels):
                 for id_, name, _ in _listed(kind, squad):

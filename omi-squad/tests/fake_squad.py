@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -46,6 +47,13 @@ sys.exit(code)
 
 def key_of(argv) -> str:
     return re.search(r"/runs/([^/\s]+)/", " ".join(argv)).group(1)
+
+
+def off_now() -> str:
+    """Local hours off at any hour: <yesterday>-<tomorrow> 00:00-24:00."""
+    days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    today = datetime.now().weekday()
+    return f"{days[(today - 1) % 7]}-{days[(today + 1) % 7]} 00:00-24:00"
 
 
 DEFAULT_PROFILES = ("engineer", "engineer-deep", "reviewer", "reviewer-medium", "engineer-low")

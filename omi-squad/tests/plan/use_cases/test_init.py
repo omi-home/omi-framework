@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import helpers  # noqa: F401
-from fake_squad import add_account
+from fake_squad import add_account, off_now
 from helpers import PLUGIN, git, make_repo, make_root, run_cli
 from fake_ports import PlanFakeDaemon
 from omi_squad.entry import wiring
@@ -199,21 +199,14 @@ class Hub(unittest.TestCase):
         self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
         self.assertIsNone(self.board.show("OMI-2")["stage"])
 
-    @staticmethod
-    def _off_now():
-        """Local hours off at any hour: <yesterday>-<tomorrow> 00:00-24:00."""
-        days = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-        today = datetime.now().weekday()
-        return f"{days[(today - 1) % 7]}-{days[(today + 1) % 7]} 00:00-24:00"
-
     def test_init_goes_on_when_the_only_low_engineer_is_in_its_off_hours(self):
         # Catches: init refusing a plan whose only low engineer comes back from its off hours by itself.
-        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", self._off_now())
+        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", off_now())
         self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_refuses_when_the_only_low_engineer_is_off_by_hand(self):
         # Catches: init going on when the only low engineer was turned off by hand inside its off hours.
-        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", self._off_now(),
+        self.board.call("squad-config", "profile", "edit", "engineer-low", "--off-hours", off_now(),
                         "--disable")
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
@@ -260,7 +253,7 @@ class Hub(unittest.TestCase):
         # account's reason first, so the stop must stay a refusal).
         add_account(self.root, "B", "tok-B", "--kind", "subscription")
         self.board.call("squad-config", "profile", "edit", "engineer-low", "--account", "A",
-                        "--off-hours", self._off_now())
+                        "--off-hours", off_now())
         self.board.call("squad-config", "account", "edit", "A", "--disable")
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
