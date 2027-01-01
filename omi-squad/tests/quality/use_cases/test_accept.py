@@ -211,6 +211,15 @@ class SharedCriterion(unittest.TestCase):
         self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
         self.assertEqual(self.board.items["OMI-2"]["status"], "in_review")
 
+    def test_a_wrapped_success_paragraph_shared_with_a_deleted_feature_settles_the_other(self):
+        # Catches: a multi-line criterion written across lines in criteria.md, so its source and text are lost.
+        self.p.docs.read = lambda path: "## Success\nThe feature runs\n\n  and shows a page.\n"
+        del self.board.items["OMI-1"]
+        self.reports.write_criteria("OMI-9", [{"id": "OMI-1.1", "text": "The feature runs\n\n  and shows a page.",
+                                               "source": "docs/specs/s.md:Success"}])
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual(self.board.items["OMI-2"]["status"], "done")
+
 
 def row(id_, result, evidence, accepted=None):
     return {"id": id_, "result": result, "evidence": evidence, "accepted": accepted, "text": f"text of {id_}"}

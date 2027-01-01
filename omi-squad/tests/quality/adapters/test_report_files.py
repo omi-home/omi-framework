@@ -101,6 +101,15 @@ class ReportFilesTests(unittest.TestCase):
     def test_criterion_sources_empty_when_no_file(self):
         self.assertEqual(self.files.criterion_sources("OMI-9"), {})
 
+    def test_write_criteria_keeps_a_multiline_text_on_one_line(self):
+        self.files.make_run_folder("OMI-2")
+        self.files.write_criteria("OMI-2", [{"id": "orders.list", "text": "First line\n  second line",
+                                             "source": "spec.md:Success"}])
+        self.assertEqual((self._folder("OMI-2") / "criteria.md").read_text(encoding="utf-8"),
+                         "- orders.list: First line second line (from spec.md:Success)\n")
+        self.assertEqual(self.files.criterion_texts("OMI-2"), {"orders.list": "First line second line"})
+        self.assertEqual(self.files.criterion_sources("OMI-2"), {"orders.list": "spec.md:Success"})
+
     def test_read_workspace_document(self):
         doc = self.root / "docs" / "spec.md"
         doc.parent.mkdir(parents=True)

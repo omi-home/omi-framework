@@ -15,8 +15,9 @@ from ...shared.domain.squad import Squad
 
 
 def write_criteria(path: Path, rows: list[dict]) -> None:
-    Path(path).write_text("".join(f"- {row['id']}: {row['text']} (from {row['source']})\n" for row in rows),
-                          encoding="utf-8", newline="\n")
+    Path(path).write_text(
+        "".join(f"- {row['id']}: {' '.join(row['text'].split())} (from {row['source']})\n" for row in rows),
+        encoding="utf-8", newline="\n")
 
 
 class ReportFiles:
