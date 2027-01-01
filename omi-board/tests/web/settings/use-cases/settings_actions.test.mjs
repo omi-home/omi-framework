@@ -70,7 +70,28 @@ test("saveProfile sends today's method, path and body", async () => {
   assert.equal(calls[0].path, "/api/settings/profile");
   assert.equal(calls[0].opts.method, "POST");
   assert.equal(calls[0].opts.headers["X-CSRF-Token"], "tok-2");
-  assert.deepEqual(JSON.parse(calls[0].opts.body), form);
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { ...form, off_hours: null });
+});
+
+test("saveProfile on an edit keeps off hours when only the model changes", async () => {
+  await primeCsrf("tok-p-edit");
+  const calls = stubFetch(() => okJson());
+  const off = "mon-fri 08:00-11:00,13:00-17:00";
+  const form = { name: "p", role: "engineer", harness: "claudecode", model: "opus", effort: "medium", level: "low", account: null, off_hours: off };
+  await saveProfile(form, { editingName: "p", accounts: [], profiles: [] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/api/settings/profile/p");
+  assert.equal(calls[0].opts.method, "PUT");
+  const { name, ...rest } = form;
+  assert.deepEqual(JSON.parse(calls[0].opts.body), rest);
+});
+
+test("saveProfile sends off_hours null when the field is empty", async () => {
+  await primeCsrf("tok-p-clear");
+  const calls = stubFetch(() => okJson());
+  const form = { name: "p", role: "engineer", harness: "claudecode", model: "sonnet", effort: "medium", level: "low", account: null, off_hours: "" };
+  await saveProfile(form, { editingName: "p", accounts: [], profiles: [] });
+  assert.equal(JSON.parse(calls[0].opts.body).off_hours, null);
 });
 
 test("saveSetting sends today's method, path and body", async () => {

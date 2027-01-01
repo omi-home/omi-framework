@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { profileColumns, groupProfiles, groupWarning, costLabel, accountStatus, usageBar, timeLeft, pinOptions, harnessOptions, subscriptionOptions, pinState, modelOptions, validateAccount, PRESETS, accountsByProvider, accountChips, deleteCheck, tabCounts, moveNeighbour, wizStep3Requests, wizStep3Models, quotaView, suggestSource, quotaUrlPlaceholder, wizardBody, wizardProviders, wizardFields, GO, isGo, tickState } from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
+import * as M from "../../../../scripts/omi_board/web/settings/model/settings_model.js";
 
 const NOW = Date.parse("2026-12-07T10:00:00Z");
 const acct = (o = {}) => ({ name: "a", kind: "subscription", protocol: null, enabled: true, has_secret: true, resting_until: null, models: ["sonnet"], ...o });
@@ -412,4 +413,22 @@ test("tickState: none, some and all ticked, and an empty list has no row state",
   assert.deepEqual(tickState([m(true), m(false)]), { checked: false, mixed: true, text: "1 of 2" });
   assert.deepEqual(tickState([m(true), m(true)]), { checked: true, mixed: false, text: "2 of 2" });
   assert.deepEqual(tickState([]), { checked: false, mixed: false, text: "0 of 0" });
+});
+
+test("offHoursText capitalises days and puts a space after a comma", () => {
+  assert.equal(M.offHoursText("mon-fri 08:00-11:00,13:00-17:00"), "Mon-Fri 08:00-11:00, 13:00-17:00");
+  assert.equal(M.offHoursText("daily 22:00-24:00,00:00-06:00; sat 09:00-10:00"), "Daily 22:00-24:00, 00:00-06:00; Sat 09:00-10:00");
+  assert.equal(M.offHoursText(null), "");
+  assert.equal(M.offHoursText(""), "");
+});
+
+test("offUntil names the end only while the profile is on and the stamp is ahead", () => {
+  const now = Date.now(), ahead = new Date(now + 3600e3);
+  const hm = `${String(ahead.getHours()).padStart(2, "0")}:${String(ahead.getMinutes()).padStart(2, "0")}`;
+  const p = (o = {}) => ({ name: "p", enabled: true, off_until: ahead.toISOString(), ...o });
+  assert.equal(M.offUntil(p(), now), `off until ${hm}`);
+  assert.equal(M.offUntil(p({ off_until: new Date(now - 3600e3).toISOString() }), now), "");
+  assert.equal(M.offUntil(p({ off_until: null }), now), "");
+  assert.equal(M.offUntil({ name: "p", enabled: true }, now), "");
+  assert.equal(M.offUntil(p({ enabled: false }), now), "");
 });

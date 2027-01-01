@@ -39,10 +39,10 @@ export async function saveAccount(form, data) {
   return show;
 }
 
-// form: {name, role, harness, model, effort, level, account}; data.editingName set when editing.
+// form: {name, role, harness, model, effort, level, off_hours, account}; data.editingName set when editing.
 export async function saveProfile(form, data) {
   if (!form.name || !form.model) throw new Error("Name and model are required.");
-  const v = { name: form.name, role: form.role, harness: form.harness, model: form.model, effort: form.effort, level: form.level, account: form.account || null };
+  const v = { name: form.name, role: form.role, harness: form.harness, model: form.model, effort: form.effort, level: form.level, off_hours: form.off_hours || null, account: form.account || null };
   if (data?.editingName) {
     const { name, ...rest } = v;
     return call("PUT", `/api/settings/profile/${enc(data.editingName)}`, name !== data.editingName ? { ...rest, rename: name } : rest);
