@@ -1,3 +1,9 @@
+## 0.23.0 (2027-01-01)
+
+### Features
+
+- next offers a task that only runs a locked test
+
 ## 0.22.1 (2026-12-31)
 
 ### Other
