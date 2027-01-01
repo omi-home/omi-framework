@@ -3,6 +3,7 @@ from helpers import make_root
 
 from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.delete_items import delete_items
 from omi_board.items.use_cases.history import history
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
@@ -186,6 +187,37 @@ def test_a_ready_item_loses_its_stage_when_it_becomes_a_group(board):
     assert get_item(board[1], g)["stage"] == "ready"
     _add(board, "task", "A", parent=g)
     assert get_item(board[1], g)["stage"] is None
+    assert [(e["actor"], e["field"], e["old"], e["new"]) for e in history(board[1], g)
+            if e["actor"] == "board"] == [("board", "stage", "ready", None)]
+
+
+@pytest.mark.parametrize("how", ["delete", "move"])
+def test_a_done_task_that_is_no_group_anymore_keeps_its_status_and_stage(board, how):
+    f = _add(board, "feature", "F")
+    g = _add(board, "task", "G", parent=f)
+    a = _add(board, "task", "A", parent=g)
+    b = _add(board, "task", "B", parent=g)
+    _set(board, a, status="cancelled", reason="no")
+    _set(board, b, status="cancelled", reason="no")
+    _set(board, g, stage="done")
+    assert (_status(board, g), get_item(board[1], g)["stage"], _status(board, f)) == ("done", "done", "done")
+    if how == "delete":
+        assert delete_items(board[1], [a], False, "dropped", "main") == [a]
+    else:
+        _set(board, a, parent=None)
+    assert (_status(board, g), get_item(board[1], g)["stage"], _status(board, f)) == ("done", "done", "done")
+
+
+def test_a_ready_parent_with_all_cancelled_sub_tasks_keeps_its_stage(board):
+    g = _add(board, "task", "G")
+    _set(board, g, stage="ready")
+    a = _add(board, "task", "A", parent=g)
+    b = _add(board, "task", "B", parent=g)
+    _set(board, a, status="cancelled", reason="no")
+    _set(board, b, status="cancelled", reason="no")
+    assert get_item(board[1], g)["stage"] == "ready"
+    assert delete_items(board[1], [a], False, "dropped", "main") == [a]
+    assert (get_item(board[1], g)["status"], get_item(board[1], g)["stage"]) == ("todo", "ready")
 
 
 def test_task_start_under_two_features_parented_to_each_other(board):
