@@ -130,8 +130,8 @@ def _still_in_plan(root, rows):
         number = join(row["plan_task_number"], row["plan_sub_number"])
         path = root / plan
         try:
-            parsed = parse_plan(path.read_text(encoding="utf-8", errors="replace"), plan)
-        except (OSError, BoardError):
+            parsed = parse_plan(path.read_text(encoding="utf-8"), plan)
+        except (OSError, BoardError, UnicodeDecodeError):
             continue
         if any(task["number"] == number for task in parsed["tasks"]):
             warnings.append(f"{row['key']} is still Task {number} of {plan}: import-plan will create it again")

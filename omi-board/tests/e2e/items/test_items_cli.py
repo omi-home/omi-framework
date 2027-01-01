@@ -1011,8 +1011,7 @@ class Items(unittest.TestCase):
         plan = self._plan_cancelled_task()
         plan.write_bytes(b"\xff\xfe\n### Task 1: Alpha\n")
         code, out, err = run_cli(self.root, "delete", "OMI-2", "--reason", "cleaning up")
-        self.assertEqual(code, 0, err)
-        self.assertIn("OMI-2 is still Task 1 of plan.md: import-plan will create it again", err)
+        self.assertEqual((code, err), (0, ""))
 
     def test_deleting_a_sub_task_still_in_the_plan_warns(self):
         plan = self.root / "plan.md"
