@@ -192,7 +192,7 @@ function profileCard(p, same, accounts, off, ctx, nowMs) {
     <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}
     <div class="foot">${hours}<span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
 }
-export function profilesBoard(data, ctx, nowMs = Date.now()) {
+export function profilesBoard(data, ctx, nowMs) {
   const groups = groupProfiles(data.profiles, data.accounts);
   return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);
