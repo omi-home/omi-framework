@@ -134,12 +134,14 @@ class Schema(unittest.TestCase):
                          (account_id,))
             conn.execute("INSERT INTO profiles(name, role, harness, model, effort, level, position, enabled)"
                          " VALUES ('mine-reviewer', 'reviewer', 'claudecode', 'opus', 'high', 'high', 1, 0)")
-            before = [tuple(r) for r in conn.execute("SELECT * FROM profiles ORDER BY id")]
+            cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(profiles)"))
+            before = [tuple(r) for r in conn.execute(f"SELECT {cols} FROM profiles ORDER BY id")]
             conn.commit()
             conn.close()
         conn = open_board(root)
         rows = {r["name"]: r for r in conn.execute("SELECT * FROM profiles")}
-        after = [tuple(r) for r in conn.execute("SELECT * FROM profiles WHERE name!='quality-control-engineer' ORDER BY id")]
+        after = [tuple(r) for r in conn.execute(
+            f"SELECT {cols} FROM profiles WHERE name!='quality-control-engineer' ORDER BY id")]
         self.assertEqual(after, before)
         self.assertEqual(rows["mine-engineer"]["account_id"], account_id)
         qc = rows["quality-control-engineer"]
@@ -1037,6 +1039,39 @@ class Schema(unittest.TestCase):
                 conn.execute("INSERT INTO items(project_id, number, key, kind, title, plan_path,"
                              " plan_task_number, plan_sub_number)"
                              " VALUES (1, 9, 'OMI-9', 'task', 'T', 'docs/plans/shop.md', 2, 0)")
+        finally:
+            conn.close()
+
+    def test_migration_23_keeps_every_profile(self):
+        # Catches: migration 23 losing or rewriting a profile or account, or not adding off_hours null.
+        root = make_root(self.tmp)
+        tables = ["accounts", "profiles", "settings_events"]
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:22]):
+            conn = open_board(root)
+            conn.execute("INSERT INTO accounts(id, name, kind, created_at, updated_at)"
+                         " VALUES (3, 'sub', 'subscription', 'c1', 'u1')")
+            conn.execute("INSERT INTO profiles(id, name, role, harness, model, effort, account_id, level, position,"
+                         " enabled, created_at, updated_at) VALUES"
+                         " (5, 'p1', 'engineer', 'claudecode', 'sonnet', 'medium', 3, 'medium', 1, 1, 'c2', 'u2'),"
+                         " (2, 'p2', 'reviewer', 'claudecode', 'opus', 'high', NULL, 'high', 1, 0, 'c3', 'u3')")
+            conn.execute("INSERT INTO settings_events(actor, entity, name, field, old_value, new_value)"
+                         " VALUES ('t', 'profile', 'p1', 'enabled', 'False', 'True')")
+            columns = _columns(conn, tables)
+            before = _rows(conn, columns)
+            indexes = self._indexes(conn, tables)
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(self._indexes(conn, tables), indexes)
+            self.assertIn("off_hours", _columns(conn, ["profiles"])["profiles"])
+            self.assertEqual([r[0] for r in conn.execute("SELECT off_hours FROM profiles ORDER BY id")], [None, None])
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            conn.execute("UPDATE profiles SET off_hours='mon-fri 08:00-11:00' WHERE name='p1'")
+            self.assertEqual(conn.execute("SELECT off_hours FROM profiles WHERE name='p1'").fetchone()[0],
+                             "mon-fri 08:00-11:00")
         finally:
             conn.close()
 

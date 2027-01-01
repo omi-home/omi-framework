@@ -60,6 +60,22 @@ def test_delete_and_update_profile(board):
     assert "engineer" not in [p["name"] for p in repo.all_profiles()]
 
 
+def test_insert_profile_keeps_off_hours(board):
+    conn, repo = board
+    assert all(p["off_hours"] is None for p in repo.all_profiles())
+    with transaction(conn):
+        repo.materialize("t")
+        repo.insert_profile({"name": "x", "role": "engineer", "harness": "claudecode", "model": "m",
+                             "effort": "low", "account_id": None, "level": "medium", "position": 2,
+                             "off_hours": "mon-fri 08:00-11:00"})
+        repo.insert_profile({"name": "y", "role": "engineer", "harness": "claudecode", "model": "m",
+                             "effort": "low", "account_id": None, "level": "medium", "position": 3})
+    assert all(p["off_hours"] is None for p in repo.all_profiles() if p["name"] not in ("x", "y"))
+    by_name = {p["name"]: p for p in repo.all_profiles()}
+    assert by_name["x"]["off_hours"] == "mon-fri 08:00-11:00"
+    assert by_name["y"]["off_hours"] is None
+
+
 def test_writes_through_wiring_ports(board):
     conn, _ = board
     p = profiles_ports(conn)

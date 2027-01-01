@@ -54,10 +54,11 @@ class SqliteProfiles:
                               " WHERE name=? AND position IS NOT ?", (number, name, number))
 
     def insert_profile(self, values: dict) -> None:
-        self.conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position)"
-                          " VALUES (?,?,?,?,?,?,?,?)",
+        self.conn.execute("INSERT INTO profiles(name, role, harness, model, effort, account_id, level, position,"
+                          " off_hours) VALUES (?,?,?,?,?,?,?,?,?)",
                           (values["name"], values["role"], values["harness"], values["model"], values["effort"],
-                           values.get("account_id"), values["level"], values["position"]))
+                           values.get("account_id"), values["level"], values["position"],
+                           values.get("off_hours")))
 
     def update_profile(self, row_id: int, **fields) -> None:
         update_row(self.conn, "profiles", row_id, **fields)

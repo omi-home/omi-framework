@@ -680,6 +680,8 @@ DROP TABLE temp.parent_status;
         "    plan_sub_number INTEGER NOT NULL DEFAULT 0,\n").replace(
         "UNIQUE (plan_path, plan_task_number)", "UNIQUE (plan_path, plan_task_number, plan_sub_number)"
     ).format(fill=", 0") + "\nALTER TABLE plan_review_findings ADD COLUMN sub_number INTEGER NOT NULL DEFAULT 0;",
+    # 23: local off hours of a profile in which new work goes to another profile of its level.
+    "ALTER TABLE profiles ADD COLUMN off_hours TEXT;",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev
