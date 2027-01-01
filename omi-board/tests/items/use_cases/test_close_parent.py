@@ -220,6 +220,35 @@ def test_a_ready_parent_with_all_cancelled_sub_tasks_keeps_its_stage(board):
     assert (get_item(board[1], g)["status"], get_item(board[1], g)["stage"]) == ("todo", "ready")
 
 
+def test_a_reopened_bug_at_stage_done_follows_its_sub_tasks_after_a_split(board):
+    f = _add(board, "feature", "F")
+    bug = _add(board, "bug", "B", parent=f)
+    _set(board, bug, stage="done")
+    _set(board, bug, status="todo")
+    assert (_status(board, bug), get_item(board[1], bug)["stage"]) == ("todo", "done")
+    a = _add(board, "task", "A", parent=bug)
+    b = _add(board, "task", "C", parent=bug)
+    assert get_item(board[1], bug)["stage"] is None
+    assert [(e["old"], e["new"]) for e in history(board[1], bug)
+            if (e["actor"], e["field"]) == ("board", "stage")] == [("done", None)]
+    _set(board, a, status="in_progress")
+    assert (_status(board, bug), _status(board, f)) == ("in_progress", "in_progress")
+    _set(board, a, status="done")
+    _set(board, b, status="done")
+    assert (_status(board, bug), _status(board, f)) == ("done", "done")
+
+
+def test_a_finished_task_is_open_again_with_its_reopened_sub_task(board):
+    f = _add(board, "feature", "F")
+    g = _add(board, "task", "G", parent=f)
+    a = _add(board, "task", "A", parent=g)
+    _set(board, a, status="cancelled", reason="no")
+    _set(board, g, stage="done")
+    assert (_status(board, g), _status(board, f)) == ("done", "done")
+    _set(board, a, status="todo")
+    assert (_status(board, g), get_item(board[1], g)["stage"], _status(board, f)) == ("todo", None, "todo")
+
+
 def test_task_start_under_two_features_parented_to_each_other(board):
     a = _add(board, "feature", "A")
     b = _add(board, "feature", "B")

@@ -21,7 +21,8 @@ def sync_feature(p: Ports, parent_id: int) -> None:
         if parent["kind"] not in _FOLLOW_KINDS:
             return
         statuses = p.items.child_statuses(parent["id"])
-        if parent["kind"] in TASK_KINDS and (half_done(parent["stage"]) or parent["stage"] == "done"):
+        finished = parent["stage"] == "done" and not is_group(parent["kind"], statuses)
+        if parent["kind"] in TASK_KINDS and (half_done(parent["stage"]) or finished):
             current_id = parent["parent_item_id"]
             continue
         new = parent_status(parent["kind"], parent["status"], statuses, parent["plan_path"] is not None)
