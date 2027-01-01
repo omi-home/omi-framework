@@ -1,8 +1,24 @@
 """Picking: whether an account rests or sits below quota_threshold, the answer's shape, and today's order."""
+from ...shared.domain.stamps import utc_stamp
 
 def resting(account, now: str) -> bool:
     # Both sides are utc_stamp strings (rest_account and pick normalise them), so text order is time order.
     return account["resting_until"] is not None and account["resting_until"] > now
+
+
+def rest_of(account, now: str, full: dict[str, str] | None = None) -> tuple[str, str] | None:
+    """(until, reason) when `account` cannot run now, else None; `full` maps subscriptions at the quota threshold
+    to the latest reset of their over-threshold windows."""
+    now = utc_stamp(now)
+    own = account["resting_until"] if resting(account, now) else None
+    threshold = (full or {}).get(account["name"])
+    threshold = utc_stamp(threshold) if threshold is not None else None
+    if threshold is not None and threshold <= now:
+        threshold = None
+    if threshold is not None and (own is None or threshold > own):
+        return threshold, f"over the quota threshold, resting until {threshold}"
+    until = own if own is not None else threshold
+    return None if until is None else (until, f"resting until {until}")
 
 
 def answer(p: dict, account) -> dict:

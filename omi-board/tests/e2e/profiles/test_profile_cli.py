@@ -114,6 +114,37 @@ class ProfileCli(unittest.TestCase):
         self.assertEqual(out["level"], "medium")
         self.assertNotIn(SECRET, json.dumps(out))
 
+    def test_pick_stops_at_the_threshold(self):
+        # Catches: a stored sample above quota_stop's threshold not stopping the pick, or stop staying on when off.
+        from datetime import datetime, timedelta, timezone
+        from omi_board.shared.adapters.sqlite.connection import open_board
+        from omi_board.shared.domain.stamps import stamp
+        self.add_x()
+        run_cli_json(self.root, "squad-config", "set", "quota_threshold", "70")
+        run_cli_json(self.root, "squad-config", "set", "quota_stop", "on")
+        now = datetime.now(timezone.utc)
+        reset = stamp(now + timedelta(hours=5))
+        conn = open_board(self.root)
+        try:
+            aid = conn.execute("SELECT id FROM accounts WHERE name='x'").fetchone()[0]
+            with conn:
+                conn.execute("INSERT INTO account_usage_samples(account_id, window, utilization, resets_at, status,"
+                             " observed_at, source) VALUES (?,?,?,?,?,?,?)",
+                             (aid, "five_hour", 0.75, reset, "allowed", stamp(now), "read"))
+        finally:
+            conn.close()
+        code, _, err = run_cli(self.root, "squad-config", "pick", "engineer")
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"omi-board: quota: every subscription over the quota threshold, resting until {reset}", err)
+        code, _, err = run_cli(self.root, "squad-config", "pick", "--role", "engineer", "--level", "medium")
+        self.assertEqual(code, 1, err)
+        self.assertIn("omi-board: quota: no engineer profile of level medium can run"
+                      f"; engineer: over the quota threshold, resting until {reset}", err)
+        run_cli_json(self.root, "squad-config", "set", "quota_stop", "off")
+        code, out, err = run_cli(self.root, "squad-config", "pick", "engineer")
+        self.assertEqual(code, 0, err)
+        self.assertIn("x (subscription)", out)
+
     def test_profile_level_and_move(self):
         # Catches: --level or `profile move` missing from the CLI.
         run_cli_json(self.root, "squad-config", "profile", "add", "a", "--role", "engineer", "--model", "haiku",

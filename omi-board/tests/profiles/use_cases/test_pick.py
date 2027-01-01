@@ -32,6 +32,7 @@ PAST = "2026-12-07T09:00:00Z"
 LATER = "2026-12-07T12:00:00Z"
 LATEST = "2026-12-07T15:00:00Z"
 LATER_STORED = "2026-12-07T12:00:00.000Z"
+LATEST_STORED = "2026-12-07T15:00:00.000Z"
 SECRET = "sk-abc12345"
 OFF_HOURS = "mon 08:00-11:00"
 
@@ -326,6 +327,75 @@ class Pick(unittest.TestCase):
         self.assertEqual(pick(self.p, "engineer", NOW, {"A": 0.95, "B": 0.97})["account"], "A")
         self.settings(set_setting, "quota_threshold", 100, "t")
         self.assertEqual(pick(self.p, "engineer", NOW, {"A": 1.0})["account"], "A")
+
+    def test_full_subscription_is_passed_by(self):
+        # Catches: a subscription at the threshold handed out when another can run.
+        self.sub("A")
+        self.sub("B")
+        full = {"A": LATER_STORED}
+        self.assertEqual(pick(self.p, "engineer", NOW, full=full)["account"], "B")
+        self.assertEqual(pick_for(self.p, "engineer", "medium", NOW, full=full)["account"], "B")
+
+    def test_only_full_subscription_is_quota(self):
+        # Catches: the quota stop losing why the only subscription cannot run.
+        self.sub("A")
+        with self.assertRaises(BoardError) as caught:
+            pick(self.p, "engineer", NOW, full={"A": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         f"quota: every subscription over the quota threshold, resting until {LATER_STORED}")
+
+    def test_pinned_full_subscription_says_why(self):
+        # Catches: a pinned full subscription reported as if it hit its own limit, or an own rest hidden.
+        self.sub("A")
+        self.profiles(add_profile, "pinned", "engineer", "sonnet", "medium", "t", account="A")
+        with self.assertRaises(BoardError) as caught:
+            pick(self.p, "pinned", NOW, full={"A": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         f"quota: A over the quota threshold, resting until {LATER_STORED}")
+        self.accounts(rest_account, "A", LATEST, "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick(self.p, "pinned", NOW, full={"A": LATER_STORED})
+        self.assertEqual(str(caught.exception), f"quota: A resting until {LATEST_STORED}")
+
+    def test_pick_for_full_subscription_says_why(self):
+        # Catches: pick_for dropping the threshold reason of a pinned or unpinned profile.
+        self.sub("A")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "medium", NOW, full={"A": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level medium can run"
+                         f"; engineer: over the quota threshold, resting until {LATER_STORED}")
+        self.profiles(add_profile, "pinned", "engineer", "sonnet", "medium", "t", account="A")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "medium", NOW, exclude=frozenset({"engineer"}),
+                     full={"A": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level medium can run; engineer: skipped in this step"
+                         f"; pinned: over the quota threshold, resting until {LATER_STORED}")
+
+    def test_the_subscription_free_first_gives_the_reason(self):
+        # Catches: the later stop's reason used when another subscription is free first.
+        self.sub("A")
+        self.sub("B")
+        self.accounts(rest_account, "A", LATER, "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick(self.p, "engineer", NOW, full={"B": LATEST_STORED})
+        self.assertEqual(str(caught.exception), f"quota: every subscription resting until {LATER_STORED}")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "medium", NOW, full={"B": LATEST_STORED})
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level medium can run"
+                         f"; engineer: resting until {LATER_STORED}")
+        self.accounts(rest_account, "A", LATEST, "limit", "t")
+        with self.assertRaises(BoardError) as caught:
+            pick(self.p, "engineer", NOW, full={"B": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         f"quota: every subscription over the quota threshold, resting until {LATER_STORED}")
+        with self.assertRaises(BoardError) as caught:
+            pick_for(self.p, "engineer", "medium", NOW, full={"B": LATER_STORED})
+        self.assertEqual(str(caught.exception),
+                         "quota: no engineer profile of level medium can run"
+                         f"; engineer: over the quota threshold, resting until {LATER_STORED}")
 
     def test_pick_without_accounts_is_quota(self):
         self.turn_on_defaults()

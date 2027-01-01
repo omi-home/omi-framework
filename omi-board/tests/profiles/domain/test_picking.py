@@ -1,9 +1,12 @@
 """omi_board.profiles.domain.picking: resting, below-threshold and the pick order."""
 import unittest
 
-from omi_board.profiles.domain.picking import answer, below, order, resting
+from omi_board.profiles.domain.picking import answer, below, order, rest_of, resting
 
 NOW = "2026-12-07T10:00:00.000Z"
+PAST = "2026-12-07T09:00:00.000Z"
+LATER = "2026-12-07T12:00:00.000Z"
+LATEST = "2026-12-07T15:00:00.000Z"
 
 
 def account(name, kind="subscription", resting_until=None):
@@ -20,6 +23,24 @@ class Picking(unittest.TestCase):
         self.assertTrue(resting(account("A", resting_until="2026-12-07T12:00:00.000Z"), NOW))
         self.assertFalse(resting(account("A", resting_until="2026-12-07T09:00:00.000Z"), NOW))
         self.assertFalse(resting(account("A"), NOW))
+
+    def test_rest_of(self):
+        # Catches: a full subscription still runnable, an own rest hidden by the threshold reason,
+        # or the earlier of the two stops used instead of the later.
+        self.assertIsNone(rest_of(account("A"), NOW))
+        self.assertIsNone(rest_of(account("A"), NOW, {"A": PAST}))
+        self.assertEqual(rest_of(account("A"), NOW, {"A": LATER}),
+                         (LATER, f"over the quota threshold, resting until {LATER}"))
+        self.assertEqual(rest_of(account("A", resting_until=LATER), NOW),
+                         (LATER, f"resting until {LATER}"))
+        self.assertEqual(rest_of(account("A", resting_until=PAST), NOW, {"A": LATER}),
+                         (LATER, f"over the quota threshold, resting until {LATER}"))
+        self.assertEqual(rest_of(account("A", resting_until=LATER), NOW, {"A": LATEST}),
+                         (LATEST, f"over the quota threshold, resting until {LATEST}"))
+        self.assertEqual(rest_of(account("A", resting_until=LATEST), NOW, {"A": LATER}),
+                         (LATEST, f"resting until {LATEST}"))
+        self.assertEqual(rest_of(account("A", resting_until=LATEST), NOW, {"A": LATEST}),
+                         (LATEST, f"resting until {LATEST}"))
 
     def test_answer_shape(self):
         picked = answer(PROFILE, account("A"))
