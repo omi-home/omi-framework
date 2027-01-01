@@ -61,6 +61,30 @@ class AddTests(unittest.TestCase):
         step_file = {"task": 1, "kind": "step-file", "path": TEST}
         self.assertEqual(add_tests(PLAN, [folder, serial, step_file], {1}), (PLAN, []))
 
+    def test_a_line_is_added_to_the_sub_task(self):
+        plan = """# P Plan
+
+### Task 5: A
+
+**Files:**
+- Modify: `omi-board/scripts/omi_board/items.py`
+
+### Task 5.1: Part
+
+**Files:**
+- Modify: `b.py`
+
+### Task 5.2: Other
+
+**Files:**
+- Modify: `c.py`
+"""
+        fixed, inserted = add_tests(plan, [{"task": "5.1", "test": TEST, "module": MODULE}], {"5.1"})
+        self.assertEqual(inserted, [("5.1", TEST)])
+        self.assertEqual(fixed, plan.replace(
+            "- Modify: `b.py`\n",
+            f"- Modify: `b.py`\n- Test: `{TEST}` (uses {MODULE})\n"))
+
     def test_other_lines_unchanged_and_no_trailing_newline_kept(self):
         plan = PLAN.rstrip("\n")
         fixed, _ = add_tests(plan, [FINDING], {1})

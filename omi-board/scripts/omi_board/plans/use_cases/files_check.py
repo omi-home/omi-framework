@@ -2,6 +2,7 @@
 and Run steps that run a whole test folder or test files serially."""
 import re
 
+from ...shared.domain.task_number import order
 from ..domain.callers import callers, definitions
 from ..domain.e2e_usage import commands as e2e_commands, prepare as prepare_e2e
 from ..domain.file_notes import deleted_modules, moved_names
@@ -14,7 +15,7 @@ from ..domain.usage_scan import uses
 from ..ports import Ports
 
 
-def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
+def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
     if not p.files.has_repo():
         return []
     creates = {path for task in plan["tasks"] for action, path in task["files"] if action == "create"}
@@ -31,6 +32,8 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
     e2e_reached: dict[tuple[str, str], set[str]] = {}
     e2e_prepared: dict[str, object] = {}
     for task_row in plan["tasks"]:
+        if task_row.get("group"):
+            continue
         if task is not None and task_row["number"] != task:
             continue
         covered = {path for _, path in task_row["files"]} | set(task_row.get("unaffected", []))
@@ -118,11 +121,12 @@ def check(p: Ports, plan: dict, task: int | None = None) -> list[dict]:
         for path in unlisted(task_row, known):
             finding = {"task": task_row["number"], "kind": "step-file", "path": path}
             out.append({**finding, "line": line(finding)})
-    return sorted(out, key=lambda f: (f["task"], f.get("test", ""), f.get("folder", ""), f.get("module", ""),
-                                      f.get("path", "")))
+    return sorted(out, key=lambda f: (order(f["task"]), f.get("test", ""), f.get("folder", ""),
+                                      f.get("module", ""), f.get("path", "")))
 
 
-def fix(p: Ports, plan_path, plan_text: str, plan: dict, tasks: set[int] | None) -> tuple[str, list[str]]:
+def fix(p: Ports, plan_path, plan_text: str, plan: dict,
+        tasks: set[int | str] | None) -> tuple[str, list[str]]:
     """`--fix`: add each missing-test finding's test to its task's Files.
 
     Returns (fixed text, `added: Task n: <path>` lines). None tasks means every task of the

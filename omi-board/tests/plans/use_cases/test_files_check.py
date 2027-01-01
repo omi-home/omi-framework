@@ -126,6 +126,28 @@ class Check(unittest.TestCase):
                     found = _check(plan, _repo(tmp))
                 self.assertEqual([f for f in found if f.get("serial")], [])
 
+    def test_a_group_is_not_checked(self):
+        plan = parse_plan(
+            "# P Plan\n\n### Task 5: A group\n\n**Files:**\n"
+            f"- Modify: `{ITEMS}`\n"
+            "- Test: `omi-board/tests/test_a.py`\n"
+            "- Unaffected: `omi-board/tests/test_b.py` (fixtures only)\n\n"
+            "- [ ] **Step 1: Run** `omi-board/tests/test_c.py`.\n\n"
+            "### Task 5.1: A part\n\n**Files:**\n"
+            f"- Modify: `{ITEMS}`\n"
+            "- Test: `omi-board/tests/test_a.py`, `omi-board/tests/test_c.py`\n"
+            "- Unaffected: `omi-board/tests/test_b.py` (fixtures only)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            found = _check(plan, _repo(tmp))
+        self.assertEqual(found, [])
+
+    def test_findings_of_tasks_and_sub_tasks_sort(self):
+        from types import SimpleNamespace
+        tasks = [{"number": n, "files": [("modify", f"pkg/missing_{n}.py")], "body": ""}
+                 for n in (6, "5.10", 5, "5.2")]
+        found = check(SimpleNamespace(files=_Files({})), {"tasks": tasks})
+        self.assertEqual([f["task"] for f in found], [5, "5.2", "5.10", 6])
+
     def test_step_file_not_in_files_is_reported(self):
         # repo root is the temp dir, so the step path exists under it when known reads via the repo
         plan_text = (PLAN + "\n- [ ] **Step 2: Run** extend `MIGRATED` in "

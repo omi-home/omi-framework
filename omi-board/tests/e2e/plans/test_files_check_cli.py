@@ -36,6 +36,35 @@ class Check(unittest.TestCase):
             out = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "2")
         self.assertEqual([f["task"] for f in out["missing"]], [2])
 
+    def test_task_and_tasks_take_a_sub_task(self):
+        sub_plan = ("# P Plan\n\n### Task 5: A group\n\n**Files:**\n"
+                    f"- Modify: `{ITEMS}`\n\n"
+                    "### Task 5.1: A part\n\n**Files:**\n"
+                    f"- Modify: `{ITEMS}`\n- Test: `omi-board/tests/test_a.py`\n"
+                    "- Unaffected: `omi-board/tests/test_b.py` (fixtures only)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            _repo(root)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text(sub_plan, encoding="utf-8")
+            by_task = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "r", "--task", "5.1")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                     "--fix", "--tasks", "5.1")
+            fixed = plan_file.read_text(encoding="utf-8")
+            code_task, _, err_task = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                             "--task", "5.1.2")
+            code_tasks, _, err_tasks = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                               "--tasks", "5.1-5.2")
+        self.assertEqual([f["task"] for f in by_task["missing"]], ["5.1"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip().splitlines(), ["added: Task 5.1: omi-board/tests/test_c.py"])
+        self.assertIn(f"- Test: `omi-board/tests/test_c.py` (uses {ITEMS})", fixed)
+        self.assertEqual(code_task, 1)
+        self.assertIn("--task '5.1.2' must be N or N.M", err_task)
+        self.assertEqual(code_tasks, 1)
+        self.assertIn("--tasks '5.1-5.2' must be N, N.M or N-M", err_tasks)
+
     def test_fix_writes_the_plan_and_prints_the_added_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
