@@ -16,7 +16,7 @@ def check(p: Ports, kind: str, parent_row, item=None) -> None:
         grand = p.items.get_item(p.items.key_of(parent_row["parent_item_id"]))
         if grand["kind"] in TASK_KINDS:
             raise BoardError(f"{key} is a sub-task of {grand['key']}: only one level is allowed")
-    if item is not None and is_group(item["kind"], p.items.child_statuses(item["id"])):
+    if item is not None and p.items.child_statuses(item["id"]):
         raise BoardError(f"{item['key']} has sub-tasks: only one level is allowed")
     if running(parent_row["stage"], parent_row["status"]):
         raise BoardError(f"{key} is running (stage {parent_row['stage']}): wait for its stop line, "

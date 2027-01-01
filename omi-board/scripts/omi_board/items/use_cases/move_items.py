@@ -43,7 +43,7 @@ def move_items(p: Ports, keys: list[str], parent: str | None, actor: str) -> tup
                 warnings.append(f"{key} is in {item['repo_path']}, {parent} in {parent_row['repo_path']}: "
                                 "quality control and the release work per repo")
     if errors:
-        raise BoardError("\n".join(errors))
+        raise BoardError("\n".join(dict.fromkeys(errors)))
     changes = []
     for item in rows:
         changed = set_fields.set_fields(p, item["key"], actor, parent=parent)

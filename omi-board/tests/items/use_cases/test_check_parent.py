@@ -108,10 +108,19 @@ class CheckParent(unittest.TestCase):
             return ("task", self._row(parent), None,
                     f"{parent} has started work and waits to run again: run it to its next stop, then add the sub-tasks")
 
+        def moved_item_with_only_cancelled_children():
+            parent = self._task_parent()
+            item = self._add("task", "I")
+            child = self._add("task", "C", parent=item)
+            self._set(child, status="cancelled", reason="dropped")
+            return ("task", self._row(parent), self._row(item),
+                    f"{item} has sub-tasks: only one level is allowed")
+
         cases = {
             "a non-task child": non_task_child,
             "P is a sub-task": second_level,
             "the moved item has children": moved_item_with_children,
+            "the moved item has only cancelled children": moved_item_with_only_cancelled_children,
             "P is running": running_parent,
             "P is in the merge queue": queued_parent,
             "P is cancelled": cancelled_parent,
@@ -162,13 +171,6 @@ class CheckParent(unittest.TestCase):
             self._runs(parent)
             return ("task", self._row(parent), None)
 
-        def moved_item_with_only_cancelled_children():
-            parent = self._task_parent()
-            item = self._add("task", "I")
-            child = self._add("task", "C", parent=item)
-            self._set(child, status="cancelled", reason="dropped")
-            return ("task", self._row(parent), self._row(item))
-
         cases = {
             "a feature parent": feature_parent,
             "an epic parent for a feature": epic_parent,
@@ -178,7 +180,6 @@ class CheckParent(unittest.TestCase):
             "a task waiting": waiting_task,
             "a done group": done_group,
             "a group with runs at ready": started_group,
-            "a moved item whose only children are cancelled": moved_item_with_only_cancelled_children,
         }
         for name, setup in cases.items():
             with self.subTest(name):

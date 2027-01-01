@@ -65,6 +65,16 @@ def test_set_fields_keeps_a_parent_that_stays(board):
         assert set_fields(p, item, "main", parent=parent) == []
 
 
+def test_set_fields_refuses_an_item_with_a_child_under_a_task(board):
+    conn, p = board
+    parent = _add(board, "task", "P")
+    item = _add(board, "task", "I")
+    _add(board, "task", "C", parent=item)
+    with transaction(conn), pytest.raises(BoardError) as exc:
+        set_fields(p, item, "main", parent=parent)
+    assert str(exc.value) == f"{item} has sub-tasks: only one level is allowed"
+
+
 def test_set_fields_parent_onto_epic_with_task(board):
     conn, p = board
     _add(board, "epic", "E")
