@@ -55,6 +55,7 @@ def _hand_over(p: Ports, sq: Squad, item: dict, to: str) -> None:
     sub = p.board.show(to)
     if sub["status"] != "todo" or sub["stage"] not in (None, "ready"):
         raise SquadError(f"{to} has already started")
+    p.agents.check_design(to)   # it goes on through `fix`, which never passes the check of `dispatch`
     p.agents.rescue(key)   # work that never reached the hub is part of the changed files and of the branch
     commit, taken = _commit(p, hub, key), _commit(p, hub, to)
     if commit:
@@ -92,19 +93,24 @@ def _write_run_files(p: Ports, key: str, to: str) -> None:
     group, state = p.state.load(key), p.state.load(to)
     for name in ("engineer_session", "engineer_session_harness", "base_sha"):
         state[name] = group[name]
-    if group.get("named_profile"):
-        state["named_profile"] = group["named_profile"]
+    for name in ("named_profile", "excused_files"):
+        if group.get(name):
+            state[name] = group[name]
     state["last_stop"], state["stage_before_wait"] = "needs_decision", "running"
     last = p.agents.last_run(key, "engineer")
     if last:
         p.runs.write(to, RUN_FILE, json.dumps({"meta": last, "stdout": ""}))
         state["recorded"] = [RUN_FILE]   # the run's cost stays on the item that paid it
     p.state.save(to, state)
+    findings = ""
+    if group.get("last_stop") in ("findings", "max_attempts") and p.runs.exists(key, "review.md"):
+        findings = (f"- The last review of {key} had findings: read /runs/{key}/review.md and fix each one that is "
+                    f"still open and in the Files of your task.\n")
     p.runs.write(to, MESSAGE_FILE,
                  f"{key} was split into sub-tasks. You go on with the first one, {to}, in the same session.\n\n"
                  f"- Read /runs/{to}/task.md: it is your task now. Leave the other parts of {key} alone.\n"
                  f"- Your commits are on the branch task/{to}. Keep them.\n"
-                 f"- The report goes to /runs/{to}/report.md.\n")
+                 f"- The report goes to /runs/{to}/report.md.\n{findings}")
 
 
 def _clean_up(p: Ports, sq: Squad, item: dict) -> None:

@@ -2,6 +2,7 @@
 from unittest import mock
 
 from fake_squad import PipelineBase
+from omi_squad.shared.domain.errors import SquadError
 
 
 class WiringTests(PipelineBase):
@@ -34,6 +35,15 @@ class WiringTests(PipelineBase):
         wiring._Agents(self.sq, self.board).refresh_packet("OMI-2")
         text = (self.sq.root / ".omi" / "squad" / "runs" / "OMI-2" / "task.md").read_text(encoding="utf-8")
         self.assertIn("A brand new body", text)
+
+    def test_check_design_reads_the_items_design_on_the_board(self):
+        # Catches: a bridge that checks no item, so `split` lets a sub-task go on with a design nobody approved.
+        from omi_squad.entry import wiring
+        agents = wiring._Agents(self.sq, self.board)
+        agents.check_design("OMI-2")
+        self.board.call("link", "OMI-2", "design", "docs/design/users/list.html")
+        with self.assertRaisesRegex(SquadError, "^OMI-2: design docs/design/users not found on the board"):
+            agents.check_design("OMI-2")
 
     def test_pipeline_ports_get_stderr_warnings(self):
         # Catches: pipeline Ports without the StderrWarnings adapter the suite warning needs.

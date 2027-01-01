@@ -136,6 +136,9 @@ class _Agents:
     def rescue(self, key: str) -> None:
         agents_rescue.rescue(self._ports(), self.sq, key)
 
+    def check_design(self, key: str) -> None:
+        build_packet.check_design(self._ports(), self.sq, self.board.show(key))
+
     def refresh_packet(self, key: str) -> None:
         build_packet.build(self._ports(), self.sq, key, f"task/{key}")
 
