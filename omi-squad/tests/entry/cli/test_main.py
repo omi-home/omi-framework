@@ -13,7 +13,7 @@ from omi_squad.entry.cli import main
 from omi_squad.entry.cli import task_commands
 from omi_squad.shared.domain.errors import ConfigError
 
-COMMANDS = {"setup", "status", "up", "init", "next", "sync", "run", "fix", "review-draft", "review-plan",
+COMMANDS = {"setup", "status", "up", "init", "next", "sync", "run", "fix", "split", "review-draft", "review-plan",
             "quality-control", "release", "gate", "merge", "collect", "down", "clean"}
 
 
