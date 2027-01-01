@@ -1,5 +1,6 @@
-from ..domain.catalog import KINDS, LEVELS, PRIORITIES, RISKS, check_parent, check_value
+from ..domain.catalog import KINDS, LEVELS, PRIORITIES, RISKS, check_value
 from . import close_parent
+from .check_parent import check as check_parent
 from ..ports import Ports
 
 
@@ -9,7 +10,7 @@ def add_item(p: Ports, prefix, kind, title, *, body="", priority="p2", risk=None
     check_value("risk", risk, RISKS)
     check_value("level", level, LEVELS)
     parent_row = p.items.get_item(parent) if parent else None
-    check_parent(kind, parent_row)
+    check_parent(p, kind, parent_row)
     number = p.items.next_number()
     key = f"{prefix}-{number}"
     values = {"project_id": 1, "number": number, "key": key, "kind": kind, "title": title,

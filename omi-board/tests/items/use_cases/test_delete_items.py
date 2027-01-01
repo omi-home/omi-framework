@@ -352,8 +352,8 @@ def test_a_change_just_before_the_transaction_refuses_the_delete(board):
 
 
 def test_items_that_are_each_others_parent_keep_their_parent_keys(board):
-    first = _add(board, "task", "A")
-    second = _add(board, "task", "B", parent=first)
+    first = _add(board, "feature", "A")
+    second = _add(board, "feature", "B", parent=first)
     conn, p = board
     with transaction(conn):   # a circle of parents, as edit --parent accepts one today
         set_fields(p, first, "main", parent=second)

@@ -1,5 +1,6 @@
-from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_parent, check_value
+from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
 from . import close_parent
+from .check_parent import check as check_parent
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -50,8 +51,9 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
             parent = p.items.get_item(value) if value else None
             if parent and parent["id"] == item["id"]:
                 raise BoardError(f"{key} cannot be its own parent")
-            check_parent(item["kind"], parent)
             value = parent["id"] if parent else None
+            if value != item["parent_item_id"]:
+                check_parent(p, item["kind"], parent, item)
             old_show, new_show = p.items.key_of(item[column]), fields[name]
         elif name == "milestone":
             value = p.items.milestone_id(value) if value else None

@@ -151,10 +151,10 @@ def test_task_of_a_change_under_a_feature_in_an_epic_starts_all_ancestors(board)
         "in_progress", "in_progress", "in_progress")
 
 
-def test_bug_under_a_blocked_task_keeps_the_task_blocked(board):
+def test_task_under_a_blocked_task_keeps_the_task_blocked(board):
     t = _add(board, "task", "T")
     _set(board, t, status="blocked")
-    _add(board, "bug", "B", parent=t)
+    _add(board, "task", "S", parent=t)
     assert _status(board, t) == "blocked"
 
 

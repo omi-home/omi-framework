@@ -1,7 +1,7 @@
 from ...shared.domain.errors import BoardError
-from ..domain.catalog import check_parent
 from ..ports import Ports
 from . import set_fields
+from .check_parent import check as check_parent
 
 
 def _is_self_or_below(item_id, parent_row, p):
@@ -33,7 +33,7 @@ def move_items(p: Ports, keys: list[str], parent: str | None, actor: str) -> tup
             errors.append(f"{key} is a task of {item['plan_path']}; import-plan would move it back")
         if parent_row is not None:
             try:
-                check_parent(item["kind"], parent_row)
+                check_parent(p, item["kind"], parent_row, item)
             except BoardError as exc:
                 errors.append(str(exc))
             if _is_self_or_below(item["id"], parent_row, p):

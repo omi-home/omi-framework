@@ -55,6 +55,16 @@ def test_set_fields_cancel_with_reason_at_running_reports_active_guard(board):
     assert "cannot cancel while the squad works on it (stage running)" in str(exc.value)
 
 
+def test_set_fields_keeps_a_parent_that_stays(board):
+    conn, p = board
+    parent = _add(board, "task", "P")
+    item = _add(board, "task", "S", parent=parent)
+    with transaction(conn):
+        conn.execute("UPDATE items SET stage='gate', status='in_review' WHERE key=?", (parent,))
+    with transaction(conn):
+        assert set_fields(p, item, "main", parent=parent) == []
+
+
 def test_set_fields_parent_onto_epic_with_task(board):
     conn, p = board
     _add(board, "epic", "E")

@@ -337,6 +337,13 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 0); self.assertIn("OMI-2", out); self.assertIn("ready", out)
         self.assertNotIn("todo", out)
 
+    def test_a_second_level_is_refused(self):
+        run_cli(self.root, "add", "task", "P")
+        run_cli(self.root, "add", "task", "S", "--parent", "OMI-1")
+        code, _, err = run_cli(self.root, "add", "task", "S2", "--parent", "OMI-2")
+        self.assertEqual(code, 1)
+        self.assertIn("only one level is allowed", err)
+
     def test_epic_parent_rules(self):
         # Catches: a task hung straight under an epic, or an epic nested under something.
         run_cli(self.root, "add", "epic", "E")
