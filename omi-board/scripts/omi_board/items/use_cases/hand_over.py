@@ -1,5 +1,6 @@
 from ...shared.domain.errors import BoardError
-from ..domain.groups import half_done, is_group, running
+from ..domain.catalog import TASK_KINDS
+from ..domain.groups import half_done, running
 from ..ports import Ports
 from . import close_parent, set_fields
 
@@ -7,7 +8,7 @@ from . import close_parent, set_fields
 def hand_over(p: Ports, key: str, to: str, actor: str) -> None:
     group = p.items.get_item(key)
     sub = p.items.get_item(to)
-    if sub["parent_item_id"] != group["id"] or not is_group(group["kind"], p.items.child_statuses(group["id"])):
+    if sub["parent_item_id"] != group["id"] or group["kind"] not in TASK_KINDS:
         raise BoardError(f"{to} is no sub-task of {key}")
     if p.items.queue_state(group["id"]) is not None:
         raise BoardError(f"{key} is in the merge queue: run merge first")

@@ -81,17 +81,36 @@ class HandOver(unittest.TestCase):
             self._set(sub, stage="waiting")
             return group, sub, f"{group} has no started work to hand over"
 
+        def feature_with_a_child_task():
+            feature = self._add("feature", "Feature")
+            self._set(feature, stage="waiting")
+            sub = self._add("task", "Sub", parent=feature)
+            return feature, sub, f"{sub} is no sub-task of {feature}"
+
+        def cancelled_only_sub_task():
+            group, sub = self._ready_pair()
+            self._set(sub, reason="dropped", status="cancelled")
+            return group, sub, f"{sub} has already started"
+
         def sub_started():
             group, sub = self._ready_pair()
             self._set(sub, stage="waiting")
             return group, sub, f"{sub} has already started"
 
+        def done_sub_task_with_no_stage():
+            group, sub = self._ready_pair()
+            self._set(sub, status="done")
+            return group, sub, f"{sub} has already started"
+
         cases = {
             "SUB_KEY is no child of KEY": no_child,
+            "a feature with a child task": feature_with_a_child_task,
             "the group is in the merge queue": in_queue,
             "the group is running": is_running,
             "the group is not half done": not_half_done,
+            "the only sub-task is cancelled": cancelled_only_sub_task,
             "the sub-task has already started": sub_started,
+            "the sub-task is done with no stage": done_sub_task_with_no_stage,
         }
         for name, setup in cases.items():
             with self.subTest(name):
@@ -102,14 +121,19 @@ class HandOver(unittest.TestCase):
                 self.assertEqual(str(caught.exception), message)
 
     def test_the_sub_task_takes_locks_stage_and_status(self):
-        for name, stage, status in (("waiting", "waiting", "todo"), ("blocked", "running", "blocked")):
+        cases = (("waiting", "waiting", "todo", None),
+                 ("blocked", "running", "blocked", None),
+                 ("ready sub-task", "waiting", "todo", "ready"))
+        for name, stage, status, sub_stage in cases:
             with self.subTest(name):
-                path = f"{name}.py"
+                path = f"{name.replace(' ', '_')}.py"
                 group = self._add("task", "Group")
                 self._set(group, stage=stage, status=status)
                 self._files(group, path)
                 sub = self._add("task", "Sub", parent=group)
                 self._files(sub, path)
+                if sub_stage is not None:
+                    self._set(sub, stage=sub_stage)
                 self._lock(group)
                 with transaction(self.conn):
                     hand_over(self.p, group, sub, "split")
@@ -126,7 +150,7 @@ class HandOver(unittest.TestCase):
                 self.assertIn(("stage", stage, None, "split"), group_events)
                 sub_events = [(e["field"], e["old"], e["new"], e["actor"])
                               for e in history_case(self.p, sub)]
-                self.assertIn(("stage", None, "waiting", "split"), sub_events)
+                self.assertIn(("stage", sub_stage, "waiting", "split"), sub_events)
                 self.assertIn(("status", "todo", "in_progress", "split"), sub_events)
 
 

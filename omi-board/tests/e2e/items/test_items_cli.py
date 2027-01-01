@@ -388,10 +388,11 @@ class Items(unittest.TestCase):
         self.assertIn("not for use by hand", " ".join(help_text.split()))
 
     def test_hand_over_with_a_held_lock_changes_nothing(self):
-        run_cli(self.root, "add", "task", "Group", "--file", "modify:a.py")
+        run_cli(self.root, "add", "task", "Group", "--file", "modify:b.py")
         run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
         run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
         run_cli(self.root, "add", "task", "Other", "--file", "modify:a.py")
+        run_cli(self.root, "lock", "OMI-1")
         run_cli(self.root, "lock", "OMI-3")
         code, out, err = run_cli(self.root, "hand-over", "OMI-1", "OMI-2")
         self.assertEqual((code, out), (1, ""))
@@ -400,7 +401,11 @@ class Items(unittest.TestCase):
         sub = run_cli_json(self.root, "show", "OMI-2")
         self.assertEqual((group["status"], group["stage"]), ("todo", "waiting"))
         self.assertEqual((sub["status"], sub["stage"]), ("todo", None))
-        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")], [("a.py", "OMI-3")])
+        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")],
+                         [("a.py", "OMI-3"), ("b.py", "OMI-1")])
+        group_events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")]
+        self.assertIn(("lock", None, "b.py"), group_events)
+        self.assertNotIn(("lock", "b.py", None), group_events)
         sub_events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-2")]
         self.assertEqual(sub_events, [("created", None, "Sub"), ("files", None, "a.py")])
 
