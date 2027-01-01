@@ -49,6 +49,7 @@ HUYIDE_CONFIG = """{
 IMAGE_LAYER = """ARG OPENCODE_VERSION=1.19.6
 RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
 RUN npm install -g opencode-ai@${OPENCODE_VERSION}
+RUN XDG_CACHE_HOME=/home/node/.cache opencode models --refresh > /dev/null || true
 RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
     && chown -R node:node /home/node /opt/omi/opencode
 """
@@ -493,6 +494,12 @@ class OpenCode(unittest.TestCase):
     def test_image_layer_text_is_unchanged(self):
         # Catches: an edit of the layer's text that rebuilds every image.
         self.assertEqual(opencode.IMAGE_LAYER, IMAGE_LAYER)
+
+    def test_the_price_list_is_loaded_before_the_home_changes_owner(self):
+        # Catches: the price list written as root and then hidden by the chown, or fetched after install.
+        layer = opencode.IMAGE_LAYER
+        self.assertLess(layer.index("npm install"), layer.index("opencode models --refresh"))
+        self.assertLess(layer.index("opencode models --refresh"), layer.index("chown"))
 
     def test_build_cmd_leaves_the_model_to_the_config(self):
         # Catches: a fresh run naming a provider that the config of a Go account does not have.

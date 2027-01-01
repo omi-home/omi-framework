@@ -12,7 +12,11 @@ it as a usage limit. A plugin makes OpenCode first install `@opencode-ai/plugin`
 it skips that when the folder has `node_modules/` and a package.json and package-lock.json naming the installed
 version, so `files_for` writes them. These files stay in a container that an API-key account may use later, so the
 plugin does nothing unless `env_for` set OMI_GO_LIMIT, which it does for a Go account only. The plugin relies on OpenCode's event
-names: check it when VERSION changes."""
+names: check it when VERSION changes.
+
+OpenCode works out a run's cost from the price list in `~/.cache/opencode/models.json`; a container that has none starts with
+the list built into OpenCode, where a new model costs 0, and has the right one only from its second start. `|| true`: without a
+network the image still builds and only the cost of new models is missing."""
 import json
 import re
 import shutil
@@ -31,6 +35,7 @@ PROTOCOL = "openai-chat"
 VERSION = "1.19.6"
 IMAGE_LAYER = f"ARG OPENCODE_VERSION={VERSION}\n" + """RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
 RUN npm install -g opencode-ai@${OPENCODE_VERSION}
+RUN XDG_CACHE_HOME=/home/node/.cache opencode models --refresh > /dev/null || true
 RUN mkdir -p /home/node/.local/share/opencode /opt/omi/opencode \\
     && chown -R node:node /home/node /opt/omi/opencode
 """
