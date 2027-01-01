@@ -34,9 +34,9 @@ def unreleased_tasks(p: Ports, sq: Squad, repo: str) -> list[dict]:
 
 
 def features_since(p: Ports, repo: str, unreleased: list[dict]) -> list[dict]:
-    """Return feature-like items in review or in QC, and done ones that are the parent of a task in
-    `unreleased` (the `unreleased_tasks` list of the caller): a merged task commit after the relevant
-    release tag.
+    """Return feature-like items in review or in QC, and done ones that own a task in `unreleased`,
+    directly or through a group (the `unreleased_tasks` list of the caller): a merged task commit
+    after the relevant release tag.
 
     On a marketplace repo a merge counts as released only in the tag of a unit whose folder it
     touched: another unit's later tag must not release it."""

@@ -229,6 +229,27 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(stop.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), 1)
 
+    def test_a_merge_to_group_files_carries_pass_over(self):
+        # Catches: _feature_files keeping a hand-split group's Files, so a merge touching only those rechecks.
+        key = quality_control._chore_key(self.board, "sandbox/api")
+        ports = self.ports()
+        ports.reports.make_run_folder(key)
+        criteria = quality_control.criteria_for(self.board.show("OMI-1"), ports.docs.read)
+        ports.reports.write_criteria(key, criteria)
+        rows = HEAD + "".join(f"| {r['id']} | PASS | ran it |  |  |\n" for r in criteria)
+        ports.reports.write_report(key, f"develop: {self.sha}\n\n{rows}")
+        group = self.board.call("add", "task", "Group", "--parent", "OMI-1", "--repo", "sandbox/api",
+                                "--file", "modify:group.py")["key"]
+        self.board.call("add", "task", "Part", "--parent", group, "--repo", "sandbox/api",
+                        "--file", "modify:part.py")
+        self.board.move_status("OMI-1", "in_review")
+        self.fake.push_to_develop({"group.py": "group\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: rows)
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(self.fake.qc_argvs(), [])
+
     def test_zero_criteria_with_a_merged_sub_task_names_the_feature(self):
         # Catches: the no-criteria error naming the group above a merged sub-task instead of its feature.
         self.board.move_status("OMI-1", "todo")

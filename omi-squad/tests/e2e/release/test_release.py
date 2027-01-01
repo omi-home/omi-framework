@@ -289,8 +289,8 @@ class Release(unittest.TestCase):
         self.assertEqual(start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api"), {"version": "v0.1.0", "pr": 7})
 
     def test_a_sub_tasks_feature_claims_its_rows(self):
-        # Catches: release attributing a sub-task's Files to its group, so the feature's CANNOT_CHECK
-        # row lands in every plugin's Not verified instead of only the sub-task's plugin.
+        # Catches: release attributing a hand-split group's Files to the feature, so a CANNOT_CHECK
+        # row lands in a wrong plugin's Not verified alongside the sub-task's plugin.
         market = {"name": "m", "plugins": [{"name": n, "source": f"./{n}"} for n in ("x", "y")]}
         (self.host / ".claude-plugin").mkdir()
         (self.host / ".claude-plugin" / "marketplace.json").write_text(json.dumps(market), encoding="utf-8")
@@ -302,7 +302,8 @@ class Release(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.host), "push", "-q", str(hub_path(self.sq, "sandbox/api")),
                         "develop"], check=True)
         feature = self.board.call("add", "feature", "F", "--repo", "sandbox/api")["key"]
-        group = self.board.call("add", "task", "G", "--parent", feature, "--repo", "sandbox/api")["key"]
+        group = self.board.call("add", "task", "G", "--parent", feature, "--repo", "sandbox/api",
+                                "--file", "modify:y/f.go")["key"]
         sub = self.board.call("add", "task", "S", "--parent", group, "--repo", "sandbox/api",
                               "--file", "modify:x/f.go")["key"]
         self.board.move_status(sub, "done")
