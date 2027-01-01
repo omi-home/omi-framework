@@ -9,14 +9,15 @@ from .sync import sync
 
 
 def _pick_errors(p: Ports, needed: dict) -> dict:
-    """The board's pick failure per (role, level) in `needed`; empty when every pick succeeds."""
+    """The board's pick failure per (role, level) in `needed`; empty when every pick succeeds. A profile in its off
+    hours or on a subscription at the quota threshold is no error: it comes back by itself, and `init` starts no run."""
     errors = {}
     for role, level in needed:
         try:
             p.board.pick_for(role, level)
         except SquadError as exc:
             text = str(exc)
-            if "off hours until" not in text:   # the profile comes back by itself once they end
+            if "off hours until" not in text and "over the quota threshold" not in text:
                 errors[(role, level)] = text
     return errors
 

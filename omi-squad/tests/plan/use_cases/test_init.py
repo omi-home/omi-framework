@@ -1,6 +1,7 @@
 """The init use case (plan/use_cases/init): hub creation, ready marking and every refusal, on real git."""
 import dataclasses
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import json
 import shutil
 import subprocess
 import tempfile
@@ -219,6 +220,40 @@ class Hub(unittest.TestCase):
         self.assertTrue(str(ctx.exception).startswith("cannot run Task OMI-2: "), str(ctx.exception))
         self.assertIn("engineer-low: off", str(ctx.exception))
         self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
+
+    def _record_usage(self, name, utilization, reset_seconds):
+        """A five-hour sample of `name` at `utilization` with a reset `reset_seconds` ahead; returns its stamp."""
+        reset = int(datetime.now(timezone.utc).timestamp()) + reset_seconds
+        line = json.dumps({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed", "rateLimitType": "five_hour",
+            "unifiedWindows": {"five_hour": {"utilization": utilization, "resetsAt": reset, "status": "allowed"}}}})
+        self.board.call("squad-config", "account", "usage", name, "--event", "-", stdin=line)
+        return datetime.fromtimestamp(reset, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def test_init_goes_on_when_the_subscription_is_at_the_threshold(self):
+        # Catches: init refusing a plan whose subscriptions are over quota_stop's threshold and come back by themselves.
+        self.board.call("squad-config", "set", "quota_threshold", "70")
+        self.board.call("squad-config", "set", "quota_stop", "on")
+        self._record_usage("A", 0.75, 3 * 3600)
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
+
+    def test_init_refuses_when_a_subscription_at_its_own_limit_is_free_first(self):
+        # Catches: init passing by the error of a subscription resting on its own first while another is over
+        # the threshold, instead of refusing with its own `resting until`.
+        self.board.call("squad-config", "set", "quota_threshold", "70")
+        self.board.call("squad-config", "set", "quota_stop", "on")
+        add_account(self.root, "B", "tok-B", "--kind", "subscription")
+        self._record_usage("B", 0.75, 5 * 3600)
+        own = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        self.board.call("squad-config", "account", "rest", "A", "--until", own, "--error", "usage limit: five_hour")
+        with self.assertRaises(SquadError) as ctx:
+            init(self._ports(), self.sq, "docs/plans/p.md")
+        self.assertIn(f"resting until {own}", str(ctx.exception))
+        self.assertNotIn("over the quota threshold", str(ctx.exception))
+        self.assertFalse(hub_path(self.sq, "sandbox/api").exists())
+        self.assertIsNone(self.board.show("OMI-2")["stage"])
+        self.board.call("squad-config", "account", "rest", "A", "--until", "none", "--error", "none")
+        self.assertEqual(init(self._ports(), self.sq, "docs/plans/p.md")["ready"], ["OMI-2", "OMI-3"])
 
     def test_init_refuses_when_the_off_hours_low_engineer_is_on_a_disabled_account(self):
         # Catches: init going on when the account of an off-hours profile is turned off (Task 4 gives the

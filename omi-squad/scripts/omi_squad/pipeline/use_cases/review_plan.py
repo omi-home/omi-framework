@@ -4,6 +4,7 @@ from .suite_after_merge import has_related, suite_key
 from ..domain.findings import new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
+from ...agents.domain.packet_text import design_feature, design_paths
 from ...shared.domain.errors import SquadError
 from ...shared.domain.kinds import plan_feature
 from ...shared.domain.paths import hub_path
@@ -60,10 +61,18 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
             else:
                 p.runs.remove(key, "constraints.md")
             p.runs.write(key, "plan.md", plan)
+            if p.runs.exists(key, "design"):
+                p.runs.remove_tree(p.runs.path(key, "design"))
+            designs = list(dict.fromkeys(design_feature(path).as_posix()
+                                         for task in tasks for path in design_paths(task)))
+            for rel in designs:
+                p.runs.copy_design(key, rel)
             request_lines = [
                 f"# Plan review: {plan_rel}", "",
                 f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
                 f"The plan: /runs/{key}/plan.md.",
+                *(f"The approved design: /runs/{key}/design/{rel.rsplit('/', 1)[-1]}/. "
+                  "Compare the change with it." for rel in designs),
             ]
             if constraints is not None:
                 request_lines += [

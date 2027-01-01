@@ -103,6 +103,53 @@ class PlanReview(PipelineBase):
         with self.assertRaisesRegex(SquadError, "constraints"):
             review_plan(self.ports(), self.sq, "docs/plans/p.md")
 
+    def test_review_plan_copies_the_designs(self):
+        # Catches: the plan review's reviewer opening no design folder, or naming one folder once per task.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("link", "OMI-2", "design", "docs/design/shop/index.html")
+        self.board.call("link", "OMI-3", "design", "docs/design/shop/detail.html")
+        shop = self.sq.root / "docs" / "design" / "shop"
+        shop.mkdir(parents=True)
+        (shop / "index.html").write_text("index\n", encoding="utf-8")
+        (shop / "detail.html").write_text("detail\n", encoding="utf-8")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        runs = self.fake.runs("OMI-1")
+        self.assertEqual((runs / "design" / "shop" / "index.html").read_text(encoding="utf-8"), "index\n")
+        self.assertEqual((runs / "design" / "shop" / "detail.html").read_text(encoding="utf-8"), "detail\n")
+        request = (runs / "review-request.md").read_text(encoding="utf-8")
+        line = "The approved design: /runs/OMI-1/design/shop/. Compare the change with it."
+        self.assertEqual(request.count(line), 1)
+        self.assertIn(f"The plan: /runs/OMI-1/plan.md.\n{line}\n", request)
+
+    def test_review_plan_without_design_has_no_line(self):
+        # Catches: a review request naming a design when no task links one, or a stray design folder.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        runs = self.fake.runs("OMI-1")
+        self.assertFalse((runs / "design").exists())
+        self.assertNotIn("The approved design", (runs / "review-request.md").read_text(encoding="utf-8"))
+
+    def test_review_plan_drops_an_older_design(self):
+        # Catches: the design of an earlier review of the same plan staying in the run folder.
+        run(self.ports(), self.sq, ["OMI-2"])
+        old = self.fake.runs("OMI-1") / "design" / "old"
+        old.mkdir(parents=True)
+        (old / "index.html").write_text("old\n", encoding="utf-8")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        self.assertFalse((self.fake.runs("OMI-1") / "design").exists())
+
+    def test_review_plan_missing_design_raises(self):
+        # Catches: a linked design folder that is gone not stopping the review before the reviewer runs.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("link", "OMI-2", "design", "docs/design/shop/index.html")
+        with self.assertRaisesRegex(SquadError, r"docs/design/shop: no such design folder"):
+            review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md")
+        self.assertEqual(self.fake.harness_argvs("reviewer"), [])
+        self.assertIsNone(self.board.show("OMI-1")["plan_review"])
+
     def test_review_plan_nit_only_does_not_stop(self):
         # Catches: review-plan stopping at findings for a nit-only review instead of recording and clearing.
         run(self.ports(), self.sq, ["OMI-2"])
@@ -220,7 +267,7 @@ class PlanBoard:
         self.calls = []
 
     def tasks_of_plan(self, plan_rel):
-        return [{"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api"}]
+        return [{"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api", "links": []}]
 
     def call(self, *args, stdin=None):
         self.calls.append(args)
@@ -262,8 +309,8 @@ class PlanCopyInMemory(unittest.TestCase):
         # Catches: taking `tasks[0]["parent"]` (the group) as the feature when tasks start with a sub-task.
         class SubTaskBoard(PlanBoard):
             def tasks_of_plan(self, plan_rel):
-                return [{"key": "OMI-3", "parent": "OMI-2", "repo": "sandbox/api"},
-                        {"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api"}]
+                return [{"key": "OMI-3", "parent": "OMI-2", "repo": "sandbox/api", "links": []},
+                        {"key": "OMI-2", "parent": "OMI-1", "repo": "sandbox/api", "links": []}]
 
         runs = FakeFiles(runs={"OMI-1": {}}, workspace={"docs/plans/p.md": "# Plan\n"})
         board = SubTaskBoard()
