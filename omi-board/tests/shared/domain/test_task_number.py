@@ -16,8 +16,10 @@ def test_parse():
         with pytest.raises(BoardError) as exc:
             parse(text)
         assert str(exc.value) == f"Task {text}: number sub-tasks 5.1, 5.2, and so on"
-    with pytest.raises(BoardError):
-        parse("Task 5")
+    for text in ("five", "5.x"):
+        with pytest.raises(BoardError) as exc:
+            parse(text)
+        assert str(exc.value) == f"Task {text}: not a task number"
 
 
 def test_order():
