@@ -148,6 +148,7 @@ class HandOver(unittest.TestCase):
                 group_events = [(e["field"], e["old"], e["new"], e["actor"])
                                 for e in history_case(self.p, group)]
                 self.assertIn(("stage", stage, None, "split"), group_events)
+                self.assertIn(("handed_over", None, sub, "split"), group_events)
                 sub_events = [(e["field"], e["old"], e["new"], e["actor"])
                               for e in history_case(self.p, sub)]
                 self.assertIn(("stage", sub_stage, "waiting", "split"), sub_events)

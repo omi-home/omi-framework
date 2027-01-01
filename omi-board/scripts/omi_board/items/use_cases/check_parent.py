@@ -18,7 +18,7 @@ def _check_parent_state(p: Ports, parent_row, skip_closed: bool = False) -> None
                             or (parent_row["status"] == "done" and not group)):
         raise BoardError(f"{key} is {parent_row['status']}: it cannot be split; add an item beside it")
     if (not group and parent_row["stage"] in (None, "ready")
-            and p.items.has_agent_runs(parent_row["id"])):
+            and p.items.has_own_runs(parent_row["id"])):
         raise BoardError(f"{key} has started work and waits to run again: "
                          "run it to its next stop, then add the sub-tasks")
 

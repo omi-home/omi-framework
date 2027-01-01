@@ -25,6 +25,7 @@ from ..field_feedback.ports import Ports as FieldFeedbackPorts
 from ..field_feedback.use_cases.handle_report import list_reports as list_reports_case
 from ..findings.adapters.sqlite_findings import SqliteFindings
 from ..findings.ports import Ports as FindingsPorts
+from ..findings.use_cases import lifecycle
 from ..findings.use_cases.list_findings import list_findings as list_findings_case
 from ..items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from ..items.adapters.sqlite_items import SqliteItems
@@ -138,9 +139,17 @@ class _CoordinationLocks:
         return unlock(coordination_ports(self.conn), key, actor)
 
 
+class _ItemsFindings:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def release(self, key, actor):
+        return lifecycle.release(findings_ports(self.conn), item=key, actor=actor)
+
+
 def items_ports(conn: sqlite3.Connection, root: Path | None = None) -> Ports:
     return Ports(items=SqliteItems(conn), templates=TemplateFiles(), locks=_CoordinationLocks(conn),
-                 deleted=SqliteDeletedItems(conn))
+                 deleted=SqliteDeletedItems(conn), findings=_ItemsFindings(conn))
 
 
 class _PlansItems:
@@ -192,7 +201,7 @@ class _AdoptItems(SqliteItems):
             get_item=self.get_item, key_of=self.key_of,
             child_statuses=lambda pid: ["done"] if pid == only else self.child_statuses(pid),
             log_event=self.log_event, update_item=self.update_item)
-        close_parent.sync_feature(SimpleNamespace(items=closed), parent_id)
+        close_parent.sync_feature(SimpleNamespace(items=closed, findings=_ItemsFindings(self.conn)), parent_id)
 
 
 def field_feedback_ports(conn: sqlite3.Connection) -> FieldFeedbackPorts:

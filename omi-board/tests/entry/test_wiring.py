@@ -12,6 +12,9 @@ from omi_board.entry.wiring import (coordination_ports, documents_ports, field_f
 from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
 from omi_board.field_feedback.use_cases.adopt_item import adopt_item
 from omi_board.findings.adapters.sqlite_findings import SqliteFindings
+from omi_board.findings.use_cases.add_finding import add_finding
+from omi_board.findings.use_cases.lifecycle import plan
+from omi_board.findings.use_cases.list_findings import show as show_finding
 from omi_board.items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.milestones.adapters.sqlite_milestones import SqliteMilestones
@@ -88,6 +91,22 @@ def test_adopting_the_only_sub_task_leaves_the_bug_open(conn):
         sub = add_item(items_ports(conn), "OMI", "task", "S", parent=bug)
     assert adopt_item(fp, sub) == "FB-1"
     assert fp.items.get_item(bug)["status"] == "todo"
+
+
+def test_adopting_one_of_two_sub_tasks(conn):
+    fp = field_feedback_ports(conn)
+    findings = findings_ports(conn)
+    with transaction(conn):
+        bug = add_item(items_ports(conn), "OMI", "bug", "B")
+        a = add_item(items_ports(conn), "OMI", "task", "A", parent=bug)
+        add_item(items_ports(conn), "OMI", "task", "C", parent=bug)
+        key = add_finding(findings, item=bug, repo=None, file="a.py", line_start=1,
+                          line_end=None, severity="nit", text="nit", actor="main")
+        plan(findings, [key], bug, "main")
+    assert adopt_item(fp, a) == "FB-1"
+    assert fp.items.get_item(bug)["status"] == "todo"
+    found = show_finding(findings, key)
+    assert (found["status"], found["fixed_by"]) == ("open", None)
 
 
 def test_read_cost_and_profile_providers_come_from_the_quota_sources():

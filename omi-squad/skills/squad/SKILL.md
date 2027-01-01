@@ -69,7 +69,7 @@ session resumes (`fix OMI-n <file> --profile P` moves the round to another engin
 write them in `quick` form to a file and `omi_board.py finding add --item OMI-n --from <file>`
 (see the `board` skill); later tasks on those files fix them along the way. To accept the remaining findings and merge without another round, defer them to the board, then `omi_board.py queue add OMI-n` and `<omi-squad> merge`. A gate refusal about lost comments, docstrings or `shortcut:` markers goes to the engineer like a test-loss refusal: send it back through `fix`.
 
-Split an item that is too big: on a running one wait for its stop line; add the sub-tasks (in the plan `### Task 5.1:`, `doc approve`, `import-plan`, `init`; or `omi_board.py add task --parent`, then `move OMI-n --stage ready`). When work had started, `<omi-squad> split OMI-n`, then the `fix` command it prints. The first sub-task's Files hold every file changed so far, and it must pass its gate alone.
+Split an item that is too big: on a running one wait for its stop line; add the sub-tasks (in the plan `### Task 5.1:`, `doc approve`, `import-plan`, `init`; or `omi_board.py add task --parent`, then `move <sub-task> --stage ready`). When work had started, `<omi-squad> split OMI-n`, then the `fix` command it prints. The first sub-task's Files hold every file changed so far, and it must pass its gate alone.
 
 ## End of plan
 

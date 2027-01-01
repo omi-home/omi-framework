@@ -84,7 +84,7 @@ class Skill(unittest.TestCase):
         paragraph = next(p for p in section.split("\n\n") if "split OMI-n" in p)
         flat = " ".join(paragraph.split())
         for term in ("wait for its stop line", "doc approve", "import-plan", "init",
-                     "add task --parent", "move OMI-n --stage ready", "split OMI-n",
+                     "add task --parent", "move <sub-task> --stage ready", "split OMI-n",
                      "the `fix` command it prints", "every file changed so far", "pass its gate alone"):
             self.assertIn(term, flat)
         row = next(line for line in body.splitlines() if "max_attempts" in line)

@@ -369,7 +369,7 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("only one level is allowed", err)
 
-    def test_hand_over_moves_the_planned_findings(self):
+    def test_hand_over_moves_the_findings(self):
         run_cli(self.root, "add", "task", "Group", "--file", "modify:a.py")
         run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
         run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
@@ -383,9 +383,22 @@ class Items(unittest.TestCase):
         self.assertEqual((found["status"], found["fixed_by"]), ("planned", "OMI-2"))
         self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "planned")], [key])
         self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")], [("a.py", "OMI-2")])
+        self.assertIn(("handed_over", None, "OMI-2"),
+                      [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-1")])
         help_text = subprocess.run([sys.executable, str(SCRIPT), "hand-over", "--help"],
                                    capture_output=True, text=True, check=True).stdout
         self.assertIn("not for use by hand", " ".join(help_text.split()))
+
+        run_cli(self.root, "add", "task", "Other")
+        run_cli(self.root, "add", "task", "Sub2", "--parent", "OMI-3")
+        key2 = run_cli_json(self.root, "finding", "add", "--item", "OMI-3", "--file", "a.py",
+                            "--line", "2", "--severity", "nit", "--text", "nit in a.py")["keys"][0]
+        run_cli(self.root, "finding", "plan", key2, "--item", "OMI-3")
+        code, _, err = run_cli(self.root, "hand-over", "OMI-3", "OMI-4")
+        self.assertEqual(code, 1)
+        self.assertIn("OMI-3 has no started work to hand over", err)
+        found2 = run_cli_json(self.root, "finding", "show", key2)
+        self.assertEqual((found2["status"], found2["fixed_by"]), ("planned", "OMI-3"))
 
     def test_hand_over_with_a_held_lock_changes_nothing(self):
         run_cli(self.root, "add", "task", "Group", "--file", "modify:b.py")

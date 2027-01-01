@@ -6,11 +6,6 @@ import { costOf, kindIcon, live, pill, progressHtml, tipLines, titled } from "./
 
 export const NO_EPIC = "~no-epic";
 
-export function leavesUnder(key, kids) {
-  const out = [];
-  for (const c of kids.get(key) || []) (isLeaf(c) ? out.push(c) : out.push(...leavesUnder(c.key, kids)));
-  return out;
-}
 function costUnder(x, kids) {
   let sum = isGroup(x) && x.status !== "cancelled" ? costOf(x) : 0;
   for (const c of kids.get(x.key) || []) {

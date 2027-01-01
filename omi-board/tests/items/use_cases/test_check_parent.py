@@ -8,6 +8,7 @@ from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.check_parent import check
 from omi_board.items.use_cases.dependencies import add_dependency
+from omi_board.items.use_cases.hand_over import hand_over
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -273,3 +274,41 @@ class CheckParent(unittest.TestCase):
             with self.subTest(name):
                 parent_row, item = setup()
                 check(self.p, "task", parent_row, item)
+
+    def test_a_group_that_gave_its_work_away_can_be_split_again(self):
+        for ran_again in (False, True):
+            with self.subTest("G ran again" if ran_again else "G did not run again"):
+                feature = self._add("feature", "F")
+                group = self._add("task", "G", parent=feature)
+                self._stage(group, "waiting", "todo")
+                s1 = self._add("task", "S1", parent=group)
+                s2 = self._add("task", "S2", parent=group)
+                with transaction(self.conn):
+                    self.conn.execute(
+                        "INSERT INTO agent_runs(item_id, slot, created_at) VALUES (?, 'eng-1', '2000-01-01T00:00:00.000Z')",
+                        (self._row(group)["id"],))
+                    hand_over(self.p, group, s1, "split")
+                if ran_again:
+                    with transaction(self.conn):
+                        self.conn.execute(
+                            "INSERT INTO agent_runs(item_id, slot, created_at) VALUES (?, 'eng-1', '2099-01-01T00:00:00.000Z')",
+                            (self._row(group)["id"],))
+                    self._stage(group, "ready", "todo")
+                self._set(s1, status="cancelled", reason="no")
+                self._set(s2, status="cancelled", reason="no")
+                message = (f"{group} has started work and waits to run again: "
+                           "run it to its next stop, then add the sub-tasks")
+                for way in ("add", "reopen"):
+                    with self.subTest(way):
+                        if ran_again:
+                            with self.assertRaises(BoardError) as caught:
+                                if way == "add":
+                                    check(self.p, "task", self._row(group), None)
+                                else:
+                                    self._set(s1, status="todo")
+                            self.assertEqual(str(caught.exception), message)
+                        elif way == "add":
+                            check(self.p, "task", self._row(group), None)
+                        else:
+                            self._set(s1, status="todo")
+                            self.assertEqual(self._row(s1)["status"], "todo")

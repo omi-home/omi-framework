@@ -124,6 +124,15 @@ def test_set_fields_allows_in_qc_on_a_feature(board):
     assert get_item(p, "OMI-1")["status"] == "in_qc"
 
 
+def test_closing_a_task_by_hand(board):
+    conn, p = board
+    _add(board, "task", "T")
+    with transaction(conn):
+        assert set_fields(p, "OMI-1", "main", status="done") == ["status"]
+    row = get_item(p, "OMI-1")
+    assert (row["status"], row["stage"]) == ("done", None)
+
+
 def test_a_groups_status_cannot_be_set(board):
     conn, p = board
     group = _add(board, "task", "G")

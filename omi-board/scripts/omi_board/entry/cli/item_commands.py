@@ -206,9 +206,9 @@ def _cmd_depend(args, conn, root):
 
 def _cmd_hand_over(args, conn, root):
     p = wiring.items_ports(conn, root)
-    hand_over_case.hand_over(p, args.key, args.to, args.actor)
     findings = wiring.findings_ports(conn)
     released = lifecycle.release(findings, item=args.key, actor=args.actor)
+    hand_over_case.hand_over(p, args.key, args.to, args.actor)
     if released:
         lifecycle.plan(findings, released, args.to, args.actor)
     return {"key": args.key, "to": args.to}, f"{args.key} handed over to {args.to}"

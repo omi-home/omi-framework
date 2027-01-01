@@ -1,4 +1,4 @@
-from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
+from ..domain.catalog import EPIC_CHILD_KINDS, TASK_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
 from ..domain.groups import is_group
 from . import close_parent
 from .check_parent import check as check_parent, check_reopen
@@ -19,7 +19,8 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         check_value("stage", fields["stage"], STAGES)
         if fields["stage"] in STAGE_STATUS:
             fields["status"] = STAGE_STATUS[fields["stage"]]
-    if fields.get("status") == "done" and "stage" not in fields and item["stage"] is not None:
+    if fields.get("status") == "done" and "stage" not in fields and (
+            item["stage"] is not None or (item["kind"] in TASK_KINDS and p.items.child_statuses(item["id"]))):
         fields["stage"] = "done"
     cancelling = fields.get("status") == "cancelled"
     if cancelling and not (reason and str(reason).strip()):

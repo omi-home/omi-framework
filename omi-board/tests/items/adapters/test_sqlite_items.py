@@ -246,6 +246,35 @@ def test_sub_tasks_in_the_order_of_the_plan(board):
     assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-3", "OMI-2", "OMI-4"]
 
 
+def test_has_own_runs(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+    gid = repo.get_item("OMI-1")["id"]
+    run = "INSERT INTO agent_runs(item_id, slot, created_at) VALUES (?, 'eng-1', ?)"
+    handed_over = "INSERT INTO item_events(item_id, actor, field, created_at) VALUES (?, 'split', 'handed_over', ?)"
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:01.000Z"))
+    assert repo.has_own_runs(gid) is True
+    with transaction(conn):
+        conn.execute(handed_over, (gid, "2027-01-01T00:00:02.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:02.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:03.000Z"))
+    assert repo.has_own_runs(gid) is True
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:04.000Z"))
+        conn.execute(handed_over, (gid, "2027-01-01T00:00:05.000Z"))
+    assert repo.has_own_runs(gid) is False
+    with transaction(conn):
+        conn.execute(run, (gid, "2027-01-01T00:00:06.000Z"))
+    assert repo.has_own_runs(gid) is True
+
+
 def test_waiting_on(board):
     conn, repo, p = board
     with transaction(conn):

@@ -23,4 +23,5 @@ def hand_over(p: Ports, key: str, to: str, actor: str) -> None:
     set_fields.set_fields(p, to, actor, stage="waiting", status="in_progress")
     p.items.update_item(group["id"], {"stage": None})
     p.items.log_event(group["id"], actor, "stage", group["stage"], None)
+    p.items.log_event(group["id"], actor, "handed_over", None, to)
     close_parent.sync_feature(p, group["id"])

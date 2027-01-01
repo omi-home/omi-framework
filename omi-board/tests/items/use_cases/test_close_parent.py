@@ -1,12 +1,17 @@
 import pytest
 from helpers import make_root
 
-from omi_board.entry.wiring import items_ports
+from omi_board.entry.wiring import findings_ports, items_ports, plans_ports
+from omi_board.findings.use_cases.add_finding import add_finding
+from omi_board.findings.use_cases.lifecycle import plan
+from omi_board.findings.use_cases.list_findings import show as show_finding
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.delete_items import delete_items
 from omi_board.items.use_cases.history import history
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
+from omi_board.plans.adapters.sqlite_plans import SqlitePlans
+from omi_board.plans.use_cases.import_plan import import_plan
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 
 
@@ -192,20 +197,82 @@ def test_a_ready_item_loses_its_stage_when_it_becomes_a_group(board):
 
 
 @pytest.mark.parametrize("how", ["delete", "move"])
-def test_a_done_task_that_is_no_group_anymore_keeps_its_status_and_stage(board, how):
+@pytest.mark.parametrize("via", ["stage", "status"])
+def test_a_done_task_that_is_no_group_anymore_keeps_its_status_and_stage(board, how, via):
     f = _add(board, "feature", "F")
     g = _add(board, "task", "G", parent=f)
     a = _add(board, "task", "A", parent=g)
     b = _add(board, "task", "B", parent=g)
     _set(board, a, status="cancelled", reason="no")
     _set(board, b, status="cancelled", reason="no")
-    _set(board, g, stage="done")
+    if via == "stage":
+        _set(board, g, stage="done")
+    else:
+        _set(board, g, status="done")
     assert (_status(board, g), get_item(board[1], g)["stage"], _status(board, f)) == ("done", "done", "done")
     if how == "delete":
         assert delete_items(board[1], [a], False, "dropped", "main") == [a]
     else:
         _set(board, a, parent=None)
     assert (_status(board, g), get_item(board[1], g)["stage"], _status(board, f)) == ("done", "done", "done")
+
+
+def test_a_group_gives_its_findings_back(board, subtests, tmp_path):
+    conn, p = board
+    fp = findings_ports(conn)
+
+    def _plan_for(group):
+        with transaction(conn):
+            key = add_finding(fp, item=group, repo=None, file="a.py", line_start=1,
+                              line_end=None, severity="nit", text="nit in a.py", actor="main")
+            plan(fp, [key], group, "main")
+        return key
+
+    def _check_open(key):
+        found = show_finding(fp, key)
+        assert (found["status"], found["fixed_by"]) == ("open", None)
+
+    with subtests.test("a sub-task is added"):
+        group = _add(board, "task", "G")
+        key = _plan_for(group)
+        _add(board, "task", "S", parent=group)
+        _check_open(key)
+
+    with subtests.test("a sub-task is moved under it"):
+        group = _add(board, "task", "G")
+        key = _plan_for(group)
+        loose = _add(board, "task", "S")
+        _set(board, loose, parent=group)
+        _check_open(key)
+
+    with subtests.test("a sub-task is imported"):
+        group = _add(board, "task", "G")
+        key = _plan_for(group)
+        plan_rel = "docs/plans/p.md"
+        path = tmp_path / plan_rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# P\n\n### Task 5: Group\n\n### Task 5.1: Sub\n\n**Files:**\n- Create: `a.py`\n",
+                        encoding="utf-8")
+        with transaction(conn):
+            SqlitePlans(conn).mark_plan_task(p.items.get_item(group)["id"], plan_rel, 5)
+            import_plan(plans_ports(conn, tmp_path), path, repo="sandbox/api", actor="main")
+        _check_open(key)
+
+    with subtests.test("a cancelled sub-task is opened again"):
+        group = _add(board, "task", "G")
+        sub = _add(board, "task", "S", parent=group)
+        _set(board, sub, status="cancelled", reason="no")
+        key = _plan_for(group)
+        _set(board, sub, status="todo")
+        _check_open(key)
+
+    with subtests.test("a half done group keeps its findings"):
+        group = _add(board, "task", "G")
+        _set(board, group, stage="waiting")
+        key = _plan_for(group)
+        _add(board, "task", "S", parent=group)
+        found = show_finding(fp, key)
+        assert (found["status"], found["fixed_by"]) == ("planned", group)
 
 
 def test_a_ready_parent_with_all_cancelled_sub_tasks_keeps_its_stage(board):

@@ -101,6 +101,15 @@ class SqliteItems:
     def has_agent_runs(self, item_id):
         return bool(self.conn.execute("SELECT 1 FROM agent_runs WHERE item_id=?", (item_id,)).fetchone())
 
+    def has_own_runs(self, item_id):
+        last = self.conn.execute(
+            "SELECT max(created_at) FROM item_events WHERE item_id=? AND field='handed_over'",
+            (item_id,)).fetchone()[0]
+        if last is None:
+            return self.has_agent_runs(item_id)
+        return bool(self.conn.execute(
+            "SELECT 1 FROM agent_runs WHERE item_id=? AND created_at > ?", (item_id, last)).fetchone())
+
     def update_item(self, item_id, changes):
         update_row(self.conn, "items", item_id, **changes)
 
