@@ -124,6 +124,13 @@ test("accountsPanel renders one subscription account card", () => {
   assert.match(html, /data-ea="my-consumer"/);
 });
 
+test("the accounts panel leaves the threshold rule to the Squad tab", () => {
+  // Catches: the Accounts tab claiming unpinned runs skip subscriptions above the threshold.
+  const html = accountsPanel(NOW2, ctx);
+  assert.doesNotMatch(html, /above the quota threshold/);
+  assert.match(html, /When every subscription is resting the squad stops with/);
+});
+
 test("an api account with a suggested source says so in its card note", () => {
   const a = { name: "HuyIDE-v2", kind: "api", provider: "api:anthropic-messages", protocol: "anthropic-messages", enabled: true, has_secret: true,
     resting_until: null, models: ["m"], priority: null, secret_hint: "…ab", prices: {}, usage: {}, quota_source: null, suggested_source: "huyide-key-usage" };

@@ -105,7 +105,7 @@ export function accountsPanel(now, ctx) {
   const soon = ctx.data.subscriptions.filter((s) => !s.supported).map((s) => `<span>${esc(s.label)}<i>${esc(s.harness)}</i></span>`).join("");
   return accountsByProvider(ctx.data.accounts, ctx.data.subscriptions, ctx.data.harnesses).map((g) => providerSection(g, subs, now, ctx)).join("")
     + `<section class="box"><header><h2 class="soonh">Coming later</h2><span class="sub">not supported yet</span></header><div class="soon">${soon}</div></section>`
-    + `<p class="note">${ICON.info}<span>Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
+    + `<p class="note">${ICON.info}<span>When every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
 }
 
 export function providersPanel(ctx) {
