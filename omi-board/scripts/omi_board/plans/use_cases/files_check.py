@@ -21,7 +21,7 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
     creates = {path for task in plan["tasks"] for action, path in task["files"] if action == "create"}
     known = lambda path: p.files.is_file(path) or path in creates   # noqa: E731 - one-line predicate
     tests, out = p.files.tests(), []
-    created_before: dict[int, set[str]] = {}
+    created_before: dict[int | str, set[str]] = {}
     seen: set[str] = set()
     for t in plan["tasks"]:
         created_before[t["number"]] = set(seen)

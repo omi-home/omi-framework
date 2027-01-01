@@ -48,19 +48,15 @@ def _task_number(value: str) -> int | str:
 
 def _task_range(value: str) -> set[int | str]:
     bad = f"--tasks '{value}' must be N, N.M or N-M"
-    m = re.fullmatch(r"(\d+(?:\.\d+)*)(?:-(\d+(?:\.\d+)*))?", value)
-    if not m:
-        raise BoardError(bad)
+    if m := re.fullmatch(r"(\d+)-(\d+)", value):
+        first, last = int(m.group(1)), int(m.group(2))
+        if last < first:
+            raise BoardError(bad)
+        return set(range(first, last + 1))
     try:
-        first = parse(m.group(1))
-        last = parse(m.group(2)) if m.group(2) is not None else None
+        return {parse(value)}
     except BoardError:
         raise BoardError(bad) from None
-    if last is None:
-        return {first}
-    if not isinstance(first, int) or not isinstance(last, int) or last < first:
-        raise BoardError(bad)
-    return set(range(first, last + 1))
 
 
 def _with_warnings(text: str, warnings: list[str]) -> str:

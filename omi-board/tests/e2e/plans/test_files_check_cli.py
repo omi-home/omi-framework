@@ -56,14 +56,24 @@ class Check(unittest.TestCase):
                                              "--task", "5.1.2")
             code_tasks, _, err_tasks = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
                                                "--tasks", "5.1-5.2")
+            code_tasks_312, _, err_tasks_312 = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                                       "--tasks", "5.1.2")
+            code_tasks_50, _, err_tasks_50 = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "r",
+                                                     "--tasks", "5.0")
         self.assertEqual([f["task"] for f in by_task["missing"]], ["5.1"])
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip().splitlines(), ["added: Task 5.1: omi-board/tests/test_c.py"])
         self.assertIn(f"- Test: `omi-board/tests/test_c.py` (uses {ITEMS})", fixed)
         self.assertEqual(code_task, 1)
         self.assertIn("--task '5.1.2' must be N or N.M", err_task)
-        self.assertEqual(code_tasks, 1)
-        self.assertIn("--tasks '5.1-5.2' must be N, N.M or N-M", err_tasks)
+        for value, (code_bad, err_bad) in {
+            "5.1-5.2": (code_tasks, err_tasks),
+            "5.1.2": (code_tasks_312, err_tasks_312),
+            "5.0": (code_tasks_50, err_tasks_50),
+        }.items():
+            with self.subTest(tasks=value):
+                self.assertEqual(code_bad, 1)
+                self.assertIn(f"--tasks '{value}' must be N, N.M or N-M", err_bad)
 
     def test_fix_writes_the_plan_and_prints_the_added_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
