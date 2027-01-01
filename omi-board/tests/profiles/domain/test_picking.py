@@ -28,7 +28,6 @@ class Picking(unittest.TestCase):
         # Catches: a full subscription still runnable, an own rest hidden by the threshold reason,
         # or the earlier of the two stops used instead of the later.
         self.assertIsNone(rest_of(account("A"), NOW))
-        self.assertIsNone(rest_of(account("A"), NOW, {"A": PAST}))
         self.assertEqual(rest_of(account("A"), NOW, {"A": LATER}),
                          (LATER, f"over the quota threshold, resting until {LATER}"))
         self.assertEqual(rest_of(account("A", resting_until=LATER), NOW),

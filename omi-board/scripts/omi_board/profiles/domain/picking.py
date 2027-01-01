@@ -13,12 +13,9 @@ def rest_of(account, now: str, full: dict[str, str] | None = None) -> tuple[str,
     own = account["resting_until"] if resting(account, now) else None
     threshold = (full or {}).get(account["name"])
     threshold = utc_stamp(threshold) if threshold is not None else None
-    if threshold is not None and threshold <= now:
-        threshold = None
     if threshold is not None and (own is None or threshold > own):
         return threshold, f"over the quota threshold, resting until {threshold}"
-    until = own if own is not None else threshold
-    return None if until is None else (until, f"resting until {until}")
+    return None if own is None else (own, f"resting until {own}")
 
 
 def answer(p: dict, account) -> dict:
