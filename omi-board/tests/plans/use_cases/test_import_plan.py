@@ -6,7 +6,8 @@ import pytest
 from helpers import workspace
 
 from omi_board.coordination.use_cases.locks import lock
-from omi_board.entry.wiring import coordination_ports, field_feedback_ports, items_ports, plans_ports
+from omi_board.entry.wiring import (coordination_ports, field_feedback_ports, items_ports, milestones_ports,
+                                    plans_ports)
 from omi_board.field_feedback.use_cases.handle_report import same
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item, item_dict
@@ -353,3 +354,248 @@ def test_a_reimport_marks_run_only_files(board):
     assert item_dict(p, get_item(p, key))["files"] == [
         {"action": "modify", "path": "a.py"}, {"action": "test", "path": "t.py", "run_only": True}]
     assert _import(conn, root, plan)["updated"] == []
+
+
+def _section(number, title, depends="none", files=(), extra=""):
+    return (number, title, depends, list(files), extra)
+
+
+def _sub_task_plan(sections):
+    lines = ["# Shop Implementation Plan", "", "**Spec:** `docs/specs/shop.md`", "",
+             "**Goal:** Sell things online.", ""]
+    for number, title, depends, files, extra in sections:
+        lines += [f"### Task {number}: {title}", "", f"**Depends:** {depends} · **Risk:** low"]
+        if extra:
+            lines.append(extra)
+        lines += ["", "**Files:**"]
+        lines += [f"- {action}: `{path}`" for action, path in files]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _import_sections(conn, root, plan, sections):
+    plan.write_text(_sub_task_plan(sections), encoding="utf-8")
+    return _import(conn, root, plan)
+
+
+GROUP = _section(5, "Five", files=[("Modify", "g.py")])
+ONE = _section("5.1", "Five one", files=[("Create", "a.py")],
+               extra="**Design:** `docs/design/one/list.html`")
+TWO = _section("5.2", "Five two", files=[("Create", "b.py")])
+SIX = _section(6, "Six", depends="Task 5", files=[("Create", "c.py")])
+BASE = [GROUP, ONE, TWO, SIX]
+
+
+def _sub_task_board(tmp_path, name):
+    root = workspace(tmp_path / name, "sandbox/api")
+    (root / "docs/specs").mkdir(parents=True)
+    (root / "docs/specs/shop.md").write_text("# Shop\n", encoding="utf-8")
+    (root / "docs/design/one").mkdir(parents=True)
+    (root / "docs/design/one/list.html").write_text("<p>x</p>", encoding="utf-8")
+    plan = root / "docs/plans/shop.md"
+    plan.parent.mkdir(parents=True)
+    conn = open_board(root)
+    return conn, root, plan
+
+
+def _keys(conn):
+    return {r["plan_task_number"]: r["key"]
+            for r in plans_ports(conn).plans.plan_tasks("docs/plans/shop.md")}
+
+
+def _state(conn):
+    return tuple(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                 for table in ("items", "item_dependencies", "item_files", "item_links", "item_events"))
+
+
+def test_sub_tasks(tmp_path, subtests):
+    with subtests.test("Task 5, 5.1, 5.2 and Task 6 with Depends: Task 5"):
+        conn, root, plan = _sub_task_board(tmp_path, "group")
+        try:
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP, TWO, ONE, SIX])
+            assert out["created"] == ["OMI-1", "OMI-2", "OMI-3", "OMI-4", "OMI-5"]
+            by = _keys(conn)
+            assert (by[5], by["5.1"], by["5.2"], by[6]) == tuple(out["created"][1:])
+            group, one, two, six = by[5], by["5.1"], by["5.2"], by[6]
+            assert item_dict(p, get_item(p, one))["parent"] == group
+            assert item_dict(p, get_item(p, two))["parent"] == group
+            assert item_dict(p, get_item(p, group))["parent"] == out["feature"]
+            assert item_dict(p, get_item(p, six))["parent"] == out["feature"]
+            assert item_dict(p, get_item(p, group))["sub_tasks"] == [one, two]
+            assert item_dict(p, get_item(p, group))["files"] == []
+            assert item_dict(p, get_item(p, one))["kind"] == "task"
+            assert [f["path"] for f in item_dict(p, get_item(p, one))["files"]] == ["a.py"]
+            assert get_item(p, one)["repo_path"] == "sandbox/api"
+            assert {"kind": "plan", "target": "docs/plans/shop.md"} in item_dict(p, get_item(p, one))["links"]
+            assert {"kind": "spec", "target": "docs/specs/shop.md"} in item_dict(p, get_item(p, one))["links"]
+            assert {"kind": "design", "target": "docs/design/one/list.html"} in item_dict(p, get_item(p, one))["links"]
+            assert "ui" in item_dict(p, get_item(p, one))["labels"]
+            assert item_dict(p, get_item(p, six))["depends_on"] == [group]
+            assert item_dict(p, get_item(p, one))["depends_on"] == []
+            assert item_dict(p, get_item(p, two))["depends_on"] == []
+        finally:
+            conn.close()
+
+    with subtests.test("Task 6 depends on the group and on a sub-task's file, then drops both"):
+        conn, root, plan = _sub_task_board(tmp_path, "both-deps")
+        try:
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP, ONE, TWO, _section(
+                6, "Six", depends="Task 5", files=[("Modify", "a.py"), ("Create", "c.py")])])
+            by = _keys(conn)
+            six = by[6]
+            assert item_dict(p, get_item(p, six))["depends_on"] == [by[5], by["5.1"]]
+            again = _import_sections(conn, root, plan, [GROUP, ONE, TWO, _section(
+                6, "Six", depends="none", files=[("Create", "c.py")])])
+            assert six in again["updated"]
+            assert item_dict(p, get_item(p, six))["depends_on"] == []
+        finally:
+            conn.close()
+
+    with subtests.test("two sub-tasks edit one file"):
+        conn, root, plan = _sub_task_board(tmp_path, "shared-file")
+        try:
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP,
+                _section("5.1", "Five one", files=[("Modify", "shared.py")]),
+                _section("5.2", "Five two", files=[("Modify", "shared.py")])])
+            by = _keys(conn)
+            assert item_dict(p, get_item(p, by["5.2"]))["depends_on"] == [by["5.1"]]
+        finally:
+            conn.close()
+
+    with subtests.test("a sub-task depending on its group is refused"):
+        conn, root, plan = _sub_task_board(tmp_path, "cycle")
+        try:
+            with pytest.raises(BoardError, match="dependency cycle:"):
+                _import_sections(conn, root, plan, [GROUP, _section("5.1", "Five one", depends="Task 5")])
+            assert _nothing_written(conn)
+        finally:
+            conn.close()
+
+    with subtests.test("ready group gets a sub-task"):
+        conn, root, plan = _sub_task_board(tmp_path, "ready")
+        try:
+            board = (conn, root, plan)
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP])
+            group = out["created"][1]
+            _move_stage(board, group, "ready")
+            assert [f["path"] for f in item_dict(p, get_item(p, group))["files"]] == ["g.py"]
+            out = _import_sections(conn, root, plan, [GROUP, ONE])
+            assert len(out["created"]) == 1
+            one = out["created"][0]
+            assert item_dict(p, get_item(p, group))["files"] == []
+            assert get_item(p, group)["stage"] is None
+            assert item_dict(p, get_item(p, group))["sub_tasks"] == [one]
+        finally:
+            conn.close()
+
+    with subtests.test("quota-stopped group with agent runs gets a sub-task"):
+        conn, root, plan = _sub_task_board(tmp_path, "quota")
+        try:
+            board = (conn, root, plan)
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP])
+            group = out["created"][1]
+            _move_stage(board, group, "ready")
+            conn.execute("INSERT INTO agent_runs(item_id, slot) VALUES (?, 'eng-1')", (get_item(p, group)["id"],))
+            before = _state(conn)
+            with pytest.raises(BoardError, match=f"{group} has started work and waits to run again"):
+                _import_sections(conn, root, plan, [GROUP, ONE])
+            assert _state(conn) == before
+            assert get_item(p, group)["stage"] == "ready"
+            assert [f["path"] for f in item_dict(p, get_item(p, group))["files"]] == ["g.py"]
+        finally:
+            conn.close()
+
+    with subtests.test("group at stage gate gets a sub-task"):
+        conn, root, plan = _sub_task_board(tmp_path, "gate")
+        try:
+            board = (conn, root, plan)
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP])
+            group = out["created"][1]
+            _move_stage(board, group, "gate")
+            before = _state(conn)
+            with pytest.raises(BoardError, match=rf"{group} is running \(stage gate\): wait for its stop line"):
+                _import_sections(conn, root, plan, [GROUP, ONE])
+            assert _state(conn) == before
+            assert get_item(p, group)["stage"] == "gate"
+            assert item_dict(p, get_item(p, group))["sub_tasks"] == []
+        finally:
+            conn.close()
+
+    with subtests.test("group at stage waiting gets a sub-task and keeps its locks"):
+        conn, root, plan = _sub_task_board(tmp_path, "waiting")
+        try:
+            board = (conn, root, plan)
+            p, cp = items_ports(conn), coordination_ports(conn)
+            out = _import_sections(conn, root, plan, [GROUP])
+            group = out["created"][1]
+            _move_stage(board, group, "waiting")
+            with transaction(conn):
+                lock(cp, group, "main")
+            out = _import_sections(conn, root, plan, [GROUP, ONE])
+            row = get_item(p, group)
+            assert (row["stage"], row["status"]) == ("waiting", "todo")
+            assert item_dict(p, get_item(p, group))["sub_tasks"] == out["created"]
+            locked = [r[0] for r in conn.execute("SELECT path FROM file_locks WHERE item_id=?", (row["id"],))]
+            assert locked == ["g.py"]
+        finally:
+            conn.close()
+
+    with subtests.test("the same plan imported twice"):
+        conn, root, plan = _sub_task_board(tmp_path, "twice")
+        try:
+            p = items_ports(conn)
+            out = _import_sections(conn, root, plan, BASE)
+            again = _import_sections(conn, root, plan, BASE)
+            assert (again["created"], again["updated"], again["missing"]) == ([], [], [])
+            assert get_item(p, _keys(conn)["5.1"])["kind"] == "task"
+            assert _import_sections(conn, root, plan, [GROUP, ONE])["missing"] == ["5.2", 6]
+        finally:
+            conn.close()
+
+    with subtests.test("a sub-task gets the title another sub-task had"):
+        conn, root, plan = _sub_task_board(tmp_path, "renumbered")
+        try:
+            p = items_ports(conn)
+            _import_sections(conn, root, plan, BASE)
+            by = _keys(conn)
+            title = get_item(p, by["5.2"])["title"]
+            sections = [GROUP, _section("5.1", title, files=ONE[3], extra=ONE[4]), TWO, SIX]
+            message = rf"Task 5\.1 '{title}' has the title of {by['5.2']} \(Task 5\.2\),.*renumbered"
+            with pytest.raises(BoardError, match=message):
+                _import_sections(conn, root, plan, sections)
+            assert get_item(p, by["5.1"])["title"] == "Five one"
+        finally:
+            conn.close()
+
+    with subtests.test("a sub-task keeps its Fixes and milestone, a group its own"):
+        conn, root, plan = _sub_task_board(tmp_path, "fixes")
+        try:
+            p = items_ports(conn)
+            key, group_fix = _add_report(conn), _add_report(conn)
+            with transaction(conn):
+                from omi_board.milestones.use_cases.add_milestone import add_milestone
+                add_milestone(milestones_ports(conn), "M1", None)
+            sections = [_section(4, "Four", files=[("Create", "d.py")]),
+                        _section(5, "Five", depends="Task 4", files=GROUP[3],
+                                 extra=f"**Fixes:** {group_fix}"),
+                        _section("5.1", "Five one", files=ONE[3], extra=f"**Fixes:** {key}"),
+                        TWO, SIX]
+            text = _sub_task_plan(sections).replace("**Goal:**", "**Milestone:** M1\n\n**Goal:**")
+            plan.write_text(text, encoding="utf-8")
+            out = _import(conn, root, plan)
+            by = _keys(conn)
+            assert _report(conn, key)["fixes"] == [by["5.1"]]
+            assert _report(conn, group_fix)["fixes"] == [by[5]]
+            assert item_dict(p, get_item(p, by[5]))["depends_on"] == [by[4]]
+            assert item_dict(p, get_item(p, by["5.1"]))["depends_on"] == []
+            assert get_item(p, by["5.1"])["milestone_id"] is not None
+            assert get_item(p, by[5])["milestone_id"] is not None
+            assert _import(conn, root, plan)["updated"] == []
+        finally:
+            conn.close()
