@@ -422,7 +422,8 @@ class TaskMode(unittest.TestCase):
         code, out = run_lint(["--root", str(ws), "--task", str(task_file), "--json"])
         self.assertEqual(code, 1, out)
         payload = json.loads(out)
-        self.assertTrue({"new", "baselined", "change", "auto_scope", "mode"} <= set(payload))
+        self.assertTrue({"new", "baselined", "change", "auto_scope", "mode", "unproven"} <= set(payload))
+        self.assertEqual(payload["unproven"], [])
         self.assertEqual(payload["mode"], "block")
         self.assertEqual(payload["auto_scope"], [])
         self.assertEqual(payload["change"][0]["rule"], "scope")
@@ -591,13 +592,14 @@ class TaskRulings(unittest.TestCase):
         return ws, run
 
     def test_proof_path_outside_the_repo_is_refused_not_an_error(self):
-        # Catches: an absolute or `../` proof path reaching git, which fails ("outside repository") and
-        # makes the check exit 2, so the task stops for main instead of the engineer fixing the line.
+        # Catches: an absolute, `../` or repo-folder-only proof path reaching git, which fails ("outside
+        # repository" or an empty pathspec) and makes the check exit 2, so the task stops for main instead
+        # of the engineer fixing the line.
         ws, run = self._test_only_change()
         self.assertEqual(run("Proof: pkg/b.py:1 removed -> test_one failed\n"), (0, "omi-lint: the change is OK\n"
                                                                                    "linters: off\n"))
         for path in (f"{ws}/work/pkg/b.py", "/etc/hostname", "C:/work/pkg/b.py", "C:\\work\\pkg\\b.py",
-                     "../pkg/b.py", "..\\pkg\\b.py"):
+                     "../pkg/b.py", "..\\pkg\\b.py", "work/"):
             with self.subTest(path=path):
                 code, out = run(f"Proof: {path}:1 removed -> test_one failed\n")
                 self.assertEqual(code, 1, out)
@@ -763,6 +765,59 @@ class TaskGroups(unittest.TestCase):
             self.assertNotIn("linters", done.stdout)
         done = lint_process("--root", str(ws), "--task", str(task_file), "--json", script="omi-check.py")
         self.assertNotIn("clean", json.loads(done.stdout))
+
+
+GUARD = ("# note\n"
+         "def f(x):\n"
+         "    if x < 0:\n"
+         "        raise ValueError(x)\n"
+         "    return x\n")
+UNPROVEN_FIX = "prove it, or say in the report why it needs no proof"
+
+
+class TaskUnprovenBranches(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def _setup(self):
+        ws, task_file, _ = make_task_repo(self.tmp, extra_files={"a.py": GUARD})
+        (ws / "report.md").write_text("Proof: none (no proof needed)\n", encoding="utf-8")
+        task_file.write_text(json.dumps({**TASK_KEYS, "report": str(ws / "report.md")}), encoding="utf-8")
+        return ws, task_file
+
+    def test_unproven_branch_is_in_json_not_refused(self):
+        # Catches: a new unproven branch blocking the change, or missing from `"unproven"`.
+        ws, task_file = self._setup()
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file), "--json"])
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(payload["change"], [])
+        self.assertEqual(payload["unproven"], [
+            {"rule": "unproven-branch", "path": "a.py", "line": 3,
+             "problem": "new refusal branch has no Proof line", "fix": UNPROVEN_FIX}])
+
+    def test_text_form_ends_with_not_refused(self):
+        # Catches: the unproven branch printed as a refusal or not printed at all.
+        ws, task_file = self._setup()
+        code, out = run_lint(["--root", str(ws), "--task", str(task_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("omi-lint: the change is OK", out)
+        self.assertEqual(out.rstrip().splitlines()[-1],
+                         f"a.py:3: [unproven-branch] new refusal branch has no Proof line → "
+                         f"{UNPROVEN_FIX} (not refused)")
+
+    def test_omi_check_prints_no_unproven(self):
+        # Catches: the old script printing or carrying the new uncounted report.
+        ws, task_file = self._setup()
+        argv = ("--root", str(ws), "--task", str(task_file))
+        for extra in ([], ["--json"]):
+            with self.subTest(extra=extra):
+                done = lint_process(*argv, *extra, script="omi-check.py")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertNotIn("unproven", done.stdout)
+                self.assertNotIn("(not refused)", done.stdout)
 
 
 if __name__ == "__main__":

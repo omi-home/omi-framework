@@ -61,6 +61,11 @@ python omi-lint/scripts/omi-lint.py db plan-check <script.sql>
   one of them; a path under two apps belongs to the deepest one. The command runs in the app's
   folder, its output goes to stderr, and an exit other than 0 is a violation. Only
   `omi-lint.py check --task` runs them, after the other rules.
+- Beside `"clean"`, `check --task FILE` JSON carries `"unproven"`: the new `if`/`elif` refusal or
+  `except` branches of changed Python files (not test files) that no `Proof:` line covers, as
+  `{"rule": "unproven-branch", "path", "line", "problem", "fix"}` dicts. They are not in `"change"`,
+  are not counted and never change the exit code; in text form each prints with `(not refused)` at
+  the end. `omi-check.py --task` prints none of it.
 - `untested` names the lines the committed change adds and no test runs (`untested-lines`), from
   the coverage file a test command wrote: a Go coverprofile or lcov. `--app` is the app's
   workspace-relative path; only its changed files that are not tests are looked at, and a line the

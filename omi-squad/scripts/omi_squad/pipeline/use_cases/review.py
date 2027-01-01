@@ -2,7 +2,7 @@
 import re
 import shlex
 
-from ..domain.findings import FINDING, new_findings, unread_verdict
+from ..domain.findings import FINDING, new_findings, repeated_files, unread_verdict
 from ..domain.lint_result import removed_comment_lines, review_lines, untested_lines
 from ..domain.stops import Stop
 from ..ports import Ports
@@ -128,6 +128,14 @@ def review(p: Ports, sq: Squad, key: str) -> Stop | None:
     return stop
 
 
+def _findings_stop(key: str, text: str, previous: str) -> Stop:
+    """A findings stop naming review.md; a risk or bug in a file of the previous review names the file."""
+    detail = f"runs/{key}/review.md"
+    if files := repeated_files(text, previous):
+        detail += f"; risks again in {', '.join(files)}: ask first whether the mechanism can go"
+    return Stop(key, "findings", detail)
+
+
 def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | None,
                   level: str | None = None, full: str | None = None) -> Stop | None:
     """Run (or resume) a reviewer of `level` (default the item's) on a request file; a Stop when review.md has
@@ -149,19 +157,19 @@ def run_reviewer(p: Ports, sq: Squad, key: str, request: str, session: str | Non
     previous = p.runs.read(key, "review-previous.md") or ""
     findings = new_findings(written, previous)
     if unread_verdict(written, previous):
-        return Stop(key, "findings", f"runs/{key}/review.md")
+        return _findings_stop(key, written, previous)
     # A `q` always stops, with or without the outside-Files marker.
     if any(severity == "q" for severity, _ in findings):
-        return Stop(key, "findings", f"runs/{key}/review.md")
+        return _findings_stop(key, written, previous)
     # A finding whose line says `outside Files:` is work beyond this task's Files: record it like a
     # nit (verbatim, dedup) and never stop (OMI-283). Any other non-nit stops at findings.
     # `finding add --from` without --file refuses a file-less line, so it stops like a risk.
     if any(severity == "nit" or "outside Files:" in line
            for severity, line in findings
            if (m := FINDING.match(line)) and not m.group(1)):
-        return Stop(key, "findings", f"runs/{key}/review.md")
+        return _findings_stop(key, written, previous)
     if any(severity != "nit" and "outside Files:" not in line for severity, line in findings):
-        return Stop(key, "findings", f"runs/{key}/review.md")
+        return _findings_stop(key, written, previous)
     if findings:
         state = p.state.load(key)
         recorded = [*state.get("nits_recorded", [])]

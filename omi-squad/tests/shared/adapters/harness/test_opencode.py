@@ -629,7 +629,7 @@ class OpenCode(unittest.TestCase):
                 "- **Lean code.** The `lean` skill has the details.\n"
                 "- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
                 "command at the end of your task packet's `## Files` section, read the output, and only "
-                "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
+                "then say done, fixed or passing. The squad runs the full suites: do not run them.\n"
                 "- **Reply in the user's language.**\n")
         packed = self._packed_core("engineer", core)
         self.assertNotIn("{", packed)
@@ -638,7 +638,7 @@ class OpenCode(unittest.TestCase):
                          "- **Lean code.** The `lean` skill has the details.\n"
                          "- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
                          "command at the end of your task packet's `## Files` section, read the output, and only "
-                         "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.\n"
+                         "then say done, fixed or passing. The squad runs the full suites: do not run them.\n"
                          "- **Reply in the user's language.**\n")
 
     def test_pack_skills_reviewer_core_has_no_placeholder(self):

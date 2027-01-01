@@ -2,7 +2,8 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _closed, _numbered, _slug, has_findings, new_findings, unread_verdict
+from omi_squad.pipeline.domain.findings import (FINDING, _closed, _numbered, _slug, has_findings, new_findings,
+                                                 repeated_files, unread_verdict)
 
 
 class FindingLine(unittest.TestCase):
@@ -139,6 +140,34 @@ class ClosedFindings(unittest.TestCase):
         line = "- a.go:L9: risk: no limit — fixed"
         self.assertEqual(self._counts(line), [])
 
+    def test_ending_marker_closes_whatever_the_text_says(self):
+        # Catches: `never closed` in the finding text read as open though the line ends in `— fixed`.
+        for line in ("- a.go:L9: risk: rows are never closed — fixed",
+                     "- a.go:L9: risk: rows are never closed (fixed)."):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [])
+
+    def test_open_text_at_the_end_is_not_a_marker(self):
+        for line in ("- a.go:L9: risk: rows are never closed",
+                     "- a.go:L9: risk: the leak — not fixed",
+                     "- a.go:L9: risk: the leak — still open"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_half_fixed_finding_counts(self):
+        # Catches: `fixed` inside a parenthetical or a middle clause read as closing the finding.
+        for line in ("- a.go:L9: risk: the leak (fixed on Linux, still open on Windows)",
+                     "- a.go:L9: risk: the leak (fixed for x.go, not fixed for y.go)",
+                     "- a.go:L9: risk: the lock is not fixed when the file is closed"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_bare_or_bracketed_ending_marker_closes(self):
+        for line in ("- a.go:L9: risk: the leak is fixed",
+                     "- a.go:L9: risk: the leak (fixed in abc123)"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [])
+
 
 class NewFindings(unittest.TestCase):
     def test_new_findings_severity(self):
@@ -153,6 +182,36 @@ class NewFindings(unittest.TestCase):
                      "## Previous findings\n\na.go:L3: bug: x (fixed)\n",
                      "## Previous findings\n\nb.go:L9: risk: new\n"):
             self.assertEqual(bool(new_findings(text, old)), has_findings(text, old), text)
+
+
+class RepeatedFiles(unittest.TestCase):
+    def test_a_risk_in_a_file_in_both_reviews(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n", "a.py:L1: risk: old\n"), ["a.py"])
+
+    def test_bugs_in_two_files_are_sorted(self):
+        self.assertEqual(repeated_files("b.py:L2: bug: new\na.py:L2: bug: new\n",
+                                        "a.py:L1: bug: old\nb.py:L1: bug: old\n"), ["a.py", "b.py"])
+
+    def test_a_risk_in_another_file_is_not_repeated(self):
+        self.assertEqual(repeated_files("b.py:L2: risk: new\n", "a.py:L1: risk: old\n"), [])
+
+    def test_a_nit_then_a_risk_is_not_repeated(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n", "a.py:L1: nit: old\n"), [])
+
+    def test_a_first_review_has_none(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n"), [])
+
+    def test_a_line_without_a_file_counts_for_none(self):
+        self.assertEqual(repeated_files("L2: risk: new\n", "L1: risk: old\n"), [])
+
+    def test_a_line_naming_outside_files_is_skipped(self):
+        # Catches: an outside-Files risk line counted as a repeated file (OMI-841).
+        self.assertEqual(
+            repeated_files("a.py:L3: risk: x. outside Files: b.py\nc.py:L2: bug: y\n",
+                           "a.py:L3: risk: x. outside Files: b.py\nd.py:L2: bug: z\n"), [])
+
+    def test_a_plain_risk_in_a_file_in_both_reviews(self):
+        self.assertEqual(repeated_files("a.py:L3: risk: x\n", "a.py:L3: risk: x\n"), ["a.py"])
 
 
 class FindingBoardParity(unittest.TestCase):

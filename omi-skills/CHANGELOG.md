@@ -1,3 +1,15 @@
+## 0.24.0 (2027-01-01)
+
+### Features
+
+- name the file of a repeated risk
+- check the acceptance criteria in a plan review
+
+### Fixes
+
+- read a fixed finding as closed and clear the open nits
+- start the test workers on Windows
+
 ## 0.23.1 (2027-01-01)
 
 ### Other

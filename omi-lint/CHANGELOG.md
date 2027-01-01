@@ -1,3 +1,15 @@
+## 0.6.0 (2027-01-01)
+
+### Features
+
+- name new branches without a proof
+
+### Fixes
+
+- refuse a proof path that is only the repo folder
+- walk the AST iteratively in the branch check
+- start the test workers on Windows
+
 ## 0.5.0 (2027-01-01)
 
 ### Features

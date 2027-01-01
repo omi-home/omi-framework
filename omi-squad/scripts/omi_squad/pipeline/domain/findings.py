@@ -17,17 +17,25 @@ KEEP = ("report.md", "review.md", "summary.md", "state.json", "acceptance.md", "
 _CLOSED_WORD = r"(?:fixed|closed|answered)"
 _CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
-_CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}\b[\s.!?,;:)*\]'\"]*$", re.I)
+_CLOSED_END = re.compile(
+    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\s*\))"
+    r"[\s.!?,;:)*\]'\"]*$", re.I)
+_OPEN_END = re.compile(
+    rf"\b(?:(?:not\s+yet|not|never)\s+{_CLOSED_WORD}|still\s+open)\b[\s.!?,;:)*\]'\"]*$", re.I)
 _NOT_CLOSED = re.compile(r"\b(?:(?:not\s+yet|not|never)\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
+_CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}[\s.!?,;:)*\]'\"]*$", re.I)
 
 
 def _closed(line: str) -> bool:
     """True when a line marks a finding as fixed, closed or answered rather than still open."""
-    if _NOT_CLOSED.search(line):
-        return False
     found = FINDING.match(line)
     tail = line[found.end():] if found else line
-    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail) or _CLOSED_LAST.search(line))
+    if _OPEN_END.search(line):
+        return False
+    if _CLOSED_END.search(tail):
+        return True
+    return (not _NOT_CLOSED.search(line)
+            and bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail) or _CLOSED_LAST.search(tail)))
 
 
 def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
@@ -44,6 +52,20 @@ def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
         if found and not (inside and (found.groups()[:2] in old or _closed(line))):
             found_lines.append((found.group(3), line.strip()))
     return found_lines
+
+
+def repeated_files(text: str, previous: str = "") -> list[str]:
+    """Sorted files with a bug or risk among `new_findings(text, previous)` that also have one among
+    `new_findings(previous)`. A finding line without a file counts for none."""
+    def files(lines: list[tuple[str, str]]) -> set[str]:
+        found = set()
+        for severity, line in lines:
+            if "outside Files:" in line:
+                continue
+            if severity in ("bug", "risk") and (m := FINDING.match(line)) and m.group(1):
+                found.add(m.group(1))
+        return found
+    return sorted(files(new_findings(text, previous)) & files(new_findings(previous)))
 
 
 def has_findings(text: str, previous: str = "") -> bool:

@@ -384,5 +384,135 @@ class Allow(unittest.TestCase):
         self.assertEqual([r for r, _, _, _ in rows(result)], ["hidden-test"])
 
 
+GUARD = ("# note\n"
+         "def f(x):\n"
+         "    if x < 0:\n"
+         "        raise ValueError(x)\n"
+         "    return x\n")
+UNPROVEN_FIX = "prove it, or say in the report why it needs no proof"
+
+
+def added_diff(path, first, count):
+    return (f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+            f"@@ -1,0 +{first},{count} @@\n" + "+x\n" * count)
+
+
+def unproven_rows(result):
+    return [(v.rule, v.path, v.line, v.problem) for v in result.unproven]
+
+
+class UnprovenBranches(unittest.TestCase):
+    def test_new_refusal_branch_with_proof_on_another_line(self):
+        # Catches: a new guard added with a proof for other lines going unnamed.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 1, 6), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
+        self.assertEqual(rows(result), [])
+        self.assertEqual(unproven_rows(result),
+                         [("unproven-branch", "p/a.py", 3, "new refusal branch has no Proof line")])
+        self.assertEqual(result.unproven[0].fix, UNPROVEN_FIX)
+
+    def test_proof_on_the_raise_line_covers_the_branch(self):
+        # Catches: a proof naming only the raise line not counting for the branch.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 1, 6), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:4 changed -> test_one failed\n")
+        self.assertEqual(result.unproven, [])
+
+    def test_proof_range_around_the_branch_covers_it(self):
+        # Catches: a range proof around a branch not covering it.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 1, 6), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1-20 changed -> test_one failed\n")
+        self.assertEqual(result.unproven, [])
+
+    def test_added_elif_reports_only_the_elif(self):
+        # Catches: the old `if` above an added `elif` being named, or the `elif` missed.
+        text = ("# note\n"
+                "def f(x):\n"
+                "    if x > 0:\n"
+                "        y = 1\n"
+                "    elif x == 0:\n"
+                "        return None\n"
+                "    return x\n")
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": text},
+                                  diff=added_diff("p/a.py", 5, 2), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
+        self.assertEqual(unproven_rows(result),
+                         [("unproven-branch", "p/a.py", 5, "new refusal branch has no Proof line")])
+
+    def test_if_whose_body_ends_in_assignment_is_no_branch(self):
+        # Catches: any added `if` being called a refusal branch.
+        text = ("# note\n"
+                "def f(x):\n"
+                "    if x < 0:\n"
+                "        y = 1\n"
+                "    return x\n")
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": text},
+                                  diff=added_diff("p/a.py", 3, 2), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
+        self.assertEqual(result.unproven, [])
+
+    def test_added_except_is_an_error_branch(self):
+        # Catches: an `except` handler with a `pass` body going unnamed.
+        text = ("# note\n"
+                "def f():\n"
+                "    try:\n"
+                "        g()\n"
+                "    except OSError:\n"
+                "        pass\n")
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": text},
+                                  diff=added_diff("p/a.py", 5, 2), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
+        self.assertEqual(unproven_rows(result),
+                         [("unproven-branch", "p/a.py", 5, "new error branch has no Proof line")])
+
+    def test_changed_body_line_below_an_old_if(self):
+        # Catches: a body edit under an old `if` naming that branch again.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 4, 1), tests={"test_one"})
+        result = check_change(task(), source, "Proof: p/a.py:1 changed -> test_one failed\n")
+        self.assertEqual(result.unproven, [])
+
+    def test_test_ts_and_deleted_files_report_nothing(self):
+        # Catches: test files, other languages or deleted files being named as unproven branches.
+        report = "Proof: none (no proof needed)\n"
+        cases = [
+            ("p/tests/test_a.py", GUARD, added_diff("p/tests/test_a.py", 1, 6)),
+            ("p/a.ts", GUARD, added_diff("p/a.ts", 1, 6)),
+            ("p/a.py", "", added_diff("p/a.py", 1, 6)),
+        ]
+        for path, head, diff in cases:
+            with self.subTest(path=path):
+                source = FakeChangeSource(changed=[path], head_texts={path: head}, diff=diff)
+                result = check_change(task(), source, report)
+                self.assertEqual(result.unproven, [])
+
+    def test_unparsable_file_does_not_hide_other_files(self):
+        # Catches: one file ast cannot parse stopping the other changed files from being read.
+        source = FakeChangeSource(changed=["p/a.py", "p/b.py"],
+                                  head_texts={"p/a.py": GUARD, "p/b.py": "def g(:\n"},
+                                  diff=added_diff("p/a.py", 1, 6) + added_diff("p/b.py", 1, 1))
+        result = check_change(task(), source, "Proof: none (checking)\n")
+        self.assertEqual(unproven_rows(result),
+                         [("unproven-branch", "p/a.py", 3, "new refusal branch has no Proof line")])
+
+    def test_no_report_or_allow_proof_reports_nothing(self):
+        # Catches: a missing report or `allow: proof` still naming branches.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 1, 6))
+        self.assertEqual(check_change(task(), source).unproven, [])
+        result = check_change(task(allow=frozenset({"proof"})), source, "Proof: none (checking)\n")
+        self.assertEqual(result.unproven, [])
+
+    def test_proof_none_with_reason_still_names_the_branch(self):
+        # Catches: `Proof: none (<reason>)` silencing the branch report.
+        source = FakeChangeSource(changed=["p/a.py"], head_texts={"p/a.py": GUARD},
+                                  diff=added_diff("p/a.py", 1, 6))
+        result = check_change(task(), source, "Proof: none (no new check)\n")
+        self.assertEqual(unproven_rows(result),
+                         [("unproven-branch", "p/a.py", 3, "new refusal branch has no Proof line")])
+
+
 if __name__ == "__main__":
     unittest.main()

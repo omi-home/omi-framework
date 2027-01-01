@@ -284,12 +284,9 @@ class RunJob(JobRepos):
         self.assertEqual((sys.argv, sys.stdout, sys.stderr, os.environ), before)
 
     def test_env_is_seen_by_the_job_and_restored(self):
-        script = self.tmp / "lint" / "scripts" / "omi-lint.py"
-        script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text("import json, os, sys\n"
-                          "print(json.dumps({'change': [], 'seen': os.environ.get('OMI_TEST_ENV')}))\n",
-                          encoding="utf-8")
-        env = {"OMI_LINT_DIR": str(self.tmp / "lint"), "OMI_TEST_ENV": "välue"}
+        env = {**self._lint_script(
+            "print(json.dumps({'change': [], 'seen': os.environ.get('OMI_TEST_ENV')}))\n"),
+            "OMI_TEST_ENV": "välue"}
         before = dict(os.environ)
         here = self.assert_same(0, "gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
         self.assertEqual(json.loads(here.stdout)["seen"], "välue")
@@ -300,13 +297,6 @@ class RunJob(JobRepos):
         script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text("import json, os, sys\n" + body, encoding="utf-8")
         return {"OMI_LINT_DIR": str(self.tmp / "lint")}
-
-    def test_env_sets_a_new_key_only_for_the_job(self):
-        env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ.get('OMI_NEW_KEY')}))\n")
-        env["OMI_NEW_KEY"] = "välue"
-        code, data = job("gate_job", "lint", "--root", "/w", "--task", "/r/lint.json", env=env)
-        self.assertEqual((code, data["seen"]), (0, "välue"))
-        self.assertNotIn("OMI_NEW_KEY", os.environ)
 
     def test_env_replaces_an_existing_key_only_for_the_job(self):
         env = self._lint_script("print(json.dumps({'change': [], 'seen': os.environ['OMI_EXISTING_KEY']}))\n")

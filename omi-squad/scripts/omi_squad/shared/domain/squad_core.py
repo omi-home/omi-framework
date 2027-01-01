@@ -1,7 +1,7 @@
 """The verify line of a role's core.md copy inside an agent image.
 
 Each role's copy of omi-skills' `core/core.md` gets the squad's text instead of the host's: the
-engineer is told to run its own task's test files and leave the full suites to the gate, and every
+engineer is told to run its own task's test files and leave the full suites to the squad, and every
 other role loses the line (its own rules already say what it runs). Without the rewrite a container
 agent would read the literal `{verify}` / `{check}` placeholders, or — under Claude Code, where the
 SessionStart hook fills them — the project's full test suites.
@@ -10,7 +10,7 @@ from .errors import ConfigError
 
 ENGINEER_LINE = ("- **Verify before claiming done.** Run the test files of your own task and the omi-lint "
                  "command at the end of your task packet's `## Files` section, read the output, and only "
-                 "then say done, fixed or passing. The squad's gate runs the full suites: do not run them.")
+                 "then say done, fixed or passing. The squad runs the full suites: do not run them.")
 
 
 LINT_RESULT = "lint-result.json"   # omi-lint's answer on a finished engineer's run; the pipeline reads it once

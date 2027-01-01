@@ -13,7 +13,7 @@ from . import return_lint as return_lint_use
 from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
-from ..domain.lint_result import names_path
+from ..domain.lint_result import names_path, unproven
 from ..domain.stops import UNCOUNTED, WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
@@ -21,6 +21,7 @@ from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.lint_task import auto_covers
 from ...shared.domain.paths import runs_dir
 from ...shared.domain.squad import Squad
+from ...shared.domain.squad_core import LINT_RESULT
 
 
 RESCUE_STAGES = ("running", "fixing")   # an engineer's run was going: a killed command left its work unpushed
@@ -87,23 +88,44 @@ def _forget_proof_nudge(p: Ports, key: str) -> None:
     p.state.save(key, state)
 
 
+def _unproven_message(key: str, places: list[str]) -> str:
+    """The proof nudge when omi-lint named new branches the report did not prove."""
+    more = [f"- and {len(places) - 20} more"] if len(places) > 20 else []
+    return "\n".join([
+        "omi-lint found new branches without a `Proof:` line:",
+        *(f"- {text}" for text in places[:20]),
+        *more,
+        "For each that is a check, limit, permission or error branch: remove or change it, run the test "
+        "that covers it, see that test fail, and restore the code. Where no test fails, write one that does "
+        f"and commit it. Then write /runs/{key}/report.md again in full with a `Proof:` line for each, and "
+        "a line `Proof: none (<path>:<line> <why>)` for each one that needs no proof.",
+    ]) + "\n"
+
+
 def _nudge_proof(p: Ports, sq: Squad, key: str, profile: str | None = None) -> Stop | None:
     """One free resume per task asking a medium or high risk item's engineer for the proof its DONE report lacks.
     Whatever the second report says, the task goes on: the reviewer sees what is missing. `profile` as in
     `_nudge_no_report`."""
     state = p.state.load(key)
     report = parse_report(p.runs.read(key, "report.md") or "")
-    if state.get("proof_nudged") or report["status"] != "DONE" or report["proof"] \
+    if state.get("proof_nudged") or report["status"] != "DONE" \
             or p.board.show(key)["risk"] not in ("medium", "high"):
+        return None
+    text = p.runs.read(key, LINT_RESULT)
+    branches = unproven(json.loads(text)) if text and report["proof"] else []
+    if branches:
+        body = _unproven_message(key, branches)
+    elif not report["proof"]:
+        body = (f"Your report has no `Proof:` line. For each new check, limit, permission or error branch of this "
+                f"task: remove or change it, run the test that covers it, see that test fail, and restore the "
+                f"code. Where no test fails, write one that does and commit it. Then write /runs/{key}/report.md "
+                f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
+                f"when the task adds no such behaviour.\n")
+    else:
         return None
     state["proof_nudged"] = True
     p.state.save(key, state)
-    message = write(p, key, "proof-nudge.md",
-                    f"Your report has no `Proof:` line. For each new check, limit, permission or error branch of this "
-                    f"task: remove or change it, run the test that covers it, see that test fail, and restore the "
-                    f"code. Where no test fails, write one that does and commit it. Then write /runs/{key}/report.md "
-                    f"again in full, in the format task.md gives, with its `Proof:` lines, or `Proof: none (<reason>)` "
-                    f"when the task adds no such behaviour.\n")
+    message = write(p, key, "proof-nudge.md", body)
     try:
         stop = fix_round_use.fix_round(p, sq, key, message, count=False, profile=profile)
     except InfraError:

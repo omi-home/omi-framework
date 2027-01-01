@@ -8,7 +8,9 @@ never a lost test, assertion or shortcut marker."""
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath, PureWindowsPath
 
+from omi_lint.change.domain.branches import new_branches
 from omi_lint.change.domain.collected import uncollected
+from omi_lint.change.domain.coverage import added_lines
 from omi_lint.change.domain.diff_counts import count_comments, count_tests, is_test_file, matches_test_glob
 from omi_lint.change.domain.loss_rules import lost_comments, lost_tests
 from omi_lint.change.domain.proof import parse_proofs
@@ -25,6 +27,7 @@ _RULE_ORDER = ("scope", "lost-tests", "lost-asserts", "lost-comments", "lost-sho
                "duplicate-test", "hidden-test", "uncollected-test", "proof")
 _PROOF_FIX = "correct the line; prove it again when the code changed"
 _PROOF_FORM = 'is not "Proof: <file>:<line> <change> -> <test> failed"'
+_UNPROVEN_FIX = "prove it, or say in the report why it needs no proof"
 
 
 @dataclass
@@ -33,6 +36,7 @@ class ChangeResult:
     auto_scope: list[str] = field(default_factory=list)
     ruled: list[Violation] = field(default_factory=list)   # excused by a `Ruling:` line of the report
     uncommitted: int = 0
+    unproven: list[Violation] = field(default_factory=list)
 
 
 def _candidates(path: str, repo: str) -> list[str]:
@@ -45,9 +49,9 @@ def _candidates(path: str, repo: str) -> list[str]:
 
 
 def _in_repo(path: str) -> bool:
-    """False for an absolute path (POSIX or Windows) or one with `..`: git refuses to read it."""
+    """False for an empty path, an absolute one (POSIX or Windows) or one with `..`: git refuses to read it."""
     windows = PureWindowsPath(path)
-    return not windows.anchor and ".." not in windows.parts
+    return bool(path) and not windows.anchor and ".." not in windows.parts
 
 
 def _proof_files(path: str, task: LintTask, source: ChangeSource, changed: list[str]) -> list[str]:
@@ -91,6 +95,28 @@ def _proof_violations(task: LintTask, source: ChangeSource, changed: list[str],
     return found
 
 
+def _unproven(task: LintTask, source: ChangeSource, changed: list[str], diff: str,
+              report: str | None) -> list[Violation]:
+    if report is None or "proof" in task.allow:
+        return []
+    proofs, _ = parse_proofs(report)
+    covering = [(set(_proof_files(proof.path, task, source, changed)), proof.spans) for proof in proofs]
+    added = added_lines(diff)
+    found: list[Violation] = []
+    for path in changed:
+        if not path.endswith(".py") or is_test_file(path):
+            continue
+        text = source.head_text(path)
+        for branch in new_branches(text, added.get(path, [])):
+            if any(path in files and any(first <= branch.last and last >= branch.first
+                                         for first, last in spans)
+                   for files, spans in covering):
+                continue
+            found.append(Violation("unproven-branch", path, branch.first,
+                                   f"new {branch.kind} branch has no Proof line", _UNPROVEN_FIX))
+    return found
+
+
 def check_change(task: LintTask, source: ChangeSource, report: str | None = None) -> ChangeResult:
     changed = source.changed()
     outside, auto = split_scope(changed, task.files, task.auto_files)
@@ -127,8 +153,10 @@ def check_change(task: LintTask, source: ChangeSource, report: str | None = None
     violations += [Violation("uncollected-test", path, None, "is run by no verify command", _COLLECT_FIX)
                    for path in uncollected(new_tests, list(task.test_commands))]
     violations += _proof_violations(task, source, changed, report)
+    unproven = _unproven(task, source, changed, diff, report)
     # The loss rules sort by path only; one stable sort by rule order puts every rule's
     # violations together, each group still by path.
     violations.sort(key=lambda v: _RULE_ORDER.index(v.rule))
     ruled.sort(key=lambda v: _RULE_ORDER.index(v.rule))
-    return ChangeResult(violations=violations, auto_scope=auto, ruled=ruled, uncommitted=source.uncommitted())
+    return ChangeResult(violations=violations, auto_scope=auto, ruled=ruled,
+                        uncommitted=source.uncommitted(), unproven=unproven)

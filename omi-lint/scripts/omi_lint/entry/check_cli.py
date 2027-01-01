@@ -214,6 +214,7 @@ def _run_task(root: Path, task_path: str, args) -> int:
             found = violations + change.ruled + (result.new if result is not None else [])
             payload["clean"] = clean_groups(ran, {group_of(v.rule) for v in found})
             payload["ruled"] = [v.as_dict() for v in change.ruled]
+            payload["unproven"] = [v.as_dict() for v in change.unproven]
             if off:
                 payload["off"] = off
         print(json.dumps(payload, ensure_ascii=False))
@@ -232,6 +233,8 @@ def _run_task(root: Path, task_path: str, args) -> int:
                 # Only a group the settings turn off names its key.
                 key = f" (skills.{name})" if result is not None and name in result.off else ""
                 print(f"{name}: off{key}")
+            for v in change.unproven:
+                print(v.format() + " (not refused)")
     tree_blocks = bool(result is not None and result.new and result.mode == "block" and not args.warn)
     return 1 if refusing or tree_blocks else 0
 

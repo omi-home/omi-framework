@@ -1,5 +1,6 @@
-"""quality-control <repo>: write the criteria of the features since the last release, run the quality control
-agent on them, and read its acceptance.md back as a Stop (bugs for FAIL rows)."""
+"""quality-control <repo>: write the criteria of the features in review or in QC, and of the done ones with work
+since the last release, run the quality control agent on them, and read its acceptance.md back as a Stop (bugs
+for FAIL rows)."""
 from collections.abc import Callable
 
 from ..domain.criteria import criteria_for, merge_equal

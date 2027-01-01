@@ -364,6 +364,80 @@ class CallerOfChangedFunction(unittest.TestCase):
         self.assertEqual([f for f in found if f.get("kind") == "caller"], [])
 
 
+class Registrar(unittest.TestCase):
+    COMMANDS = "omi-board/scripts/omi_board/item_commands.py"
+    MAIN = "omi-board/scripts/omi_board/main.py"
+    TEST_MAIN = "omi-board/tests/test_main.py"
+
+    def _repo_with(self, tmp, extra):
+        repo = _repo(tmp)
+        for rel, text in extra.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return repo
+
+    def _plan(self, files):
+        return parse_plan(f"# P Plan\n\n### Task 1: A\n\n**Files:**\n{files}")
+
+    def test_test_of_the_registrar_is_reported(self):
+        for call in ("item_commands.register(sub)", "item_commands.register_milestone(sub)"):
+            with self.subTest(call=call), tempfile.TemporaryDirectory() as tmp:
+                repo = self._repo_with(tmp, {
+                    self.COMMANDS: "",
+                    self.MAIN: f"from omi_board import item_commands\n{call}\n",
+                    self.TEST_MAIN: "from omi_board import main\n",
+                })
+                found = _check(self._plan(f"- Modify: `{self.COMMANDS}`\n"), repo)
+            self.assertEqual([{k: f[k] for k in ("task", "test", "module")} for f in found],
+                             [{"task": 1, "test": self.TEST_MAIN, "module": self.COMMANDS}])
+
+    def test_importer_without_a_register_call_gives_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.COMMANDS: "",
+                self.MAIN: "from omi_board import item_commands\nitem_commands.run(sub)\n",
+                self.TEST_MAIN: "from omi_board import main\n",
+            })
+            found = _check(self._plan(f"- Modify: `{self.COMMANDS}`\n"), repo)
+        self.assertEqual([f for f in found if f.get("test") == self.TEST_MAIN], [])
+
+    def test_test_in_files_or_unaffected_gives_nothing(self):
+        for files in (f"- Modify: `{self.COMMANDS}`\n- Test: `{self.TEST_MAIN}`\n",
+                      f"- Modify: `{self.COMMANDS}`\n- Unaffected: `{self.TEST_MAIN}` (reads it)\n"):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                repo = self._repo_with(tmp, {
+                    self.COMMANDS: "",
+                    self.MAIN: "from omi_board import item_commands\nitem_commands.register(sub)\n",
+                    self.TEST_MAIN: "from omi_board import main\n",
+                })
+                found = _check(self._plan(files), repo)
+            self.assertEqual([f for f in found if f.get("test") == self.TEST_MAIN], [])
+
+    def test_a_test_importing_both_modules_is_reported_once(self):
+        both = "omi-board/tests/test_both.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.COMMANDS: "",
+                self.MAIN: "from omi_board import item_commands\nitem_commands.register(sub)\n",
+                both: "from omi_board import item_commands\nfrom omi_board import main\n",
+            })
+            found = _check(self._plan(f"- Modify: `{self.COMMANDS}`\n"), repo)
+        self.assertEqual([f["module"] for f in found if f.get("test") == both], [self.COMMANDS])
+
+    def test_a_registrars_own_registrars_are_not_followed(self):
+        test_top = "omi-board/tests/test_top.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo_with(tmp, {
+                self.COMMANDS: "",
+                self.MAIN: "from omi_board import item_commands\nitem_commands.register(sub)\n",
+                "omi-board/scripts/omi_board/top.py": "from omi_board import main\nmain.register(sub)\n",
+                test_top: "from omi_board import top\n",
+            })
+            found = _check(self._plan(f"- Modify: `{self.COMMANDS}`\n"), repo)
+        self.assertEqual([f for f in found if f.get("test") == test_top], [])
+
+
 class _Files:
     def __init__(self, texts):
         self.texts, self.reads = texts, {}
