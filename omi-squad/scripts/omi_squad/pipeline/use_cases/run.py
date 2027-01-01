@@ -32,18 +32,23 @@ def _infra_detail(exc: Exception) -> str:
     return str(exc) if isinstance(exc, InfraError) else f"{type(exc).__name__}: {exc}"
 
 
+def group_refusal(board, key: str) -> str | None:
+    """The refusal text for a group or a sub-task of a half done group, if any."""
+    item = board.show(key)
+    parent = board.show(item["parent"]) if item.get("parent") else None
+    return refusal(item, parent)
+
+
 def _safe(p: Ports, sq: Squad, key: str, opts: dict) -> Stop:
     """One task's pipeline under the `live-<key>` lock, so `status` can tell a running stage from an orphaned one.
     Refused, changing nothing, while another command holds it or a group check refuses the item."""
     try:
-        item = p.board.show(key)
-        parent = p.board.show(item["parent"]) if item.get("parent") else None
+        text = group_refusal(p.board, key)
     except SquadError:
         pass   # the pipeline meets the missing/deleted key again and stops as today
     except Exception as exc:
         return Stop(key, "infra", _infra_detail(exc))
     else:
-        text = refusal(item, parent)
         if text:
             return Stop(key, "refused", text)
     handle = p.merge_lock.lock_live(f"live-{key}")
