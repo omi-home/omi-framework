@@ -9,6 +9,7 @@ from ..domain.file_notes import deleted_modules, moved_names
 from ..domain.files_fix import add_tests
 from ..domain.importers import importers
 from ..domain.plan_paths import is_test, path_error
+from ..domain.registrars import registrars
 from ..domain.run_steps import line, run_steps, runs_serially, runs_whole_folder
 from ..domain.step_paths import unlisted
 from ..domain.usage_scan import uses
@@ -50,6 +51,15 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
                     importing.add(test)
                     finding = {"task": task_row["number"], "test": test, "module": module}
                     out.append({**finding, "line": line(finding)})
+            if p.files.is_file(module):
+                if sources is None:
+                    sources = {rel: p.files.read(rel) for rel in p.files.sources()}
+                for registrar in registrars(module, sources):
+                    for test in tests:
+                        if test not in covered and test not in importing and uses(test, text_of(test), registrar):
+                            importing.add(test)
+                            finding = {"task": task_row["number"], "test": test, "module": module}
+                            out.append({**finding, "line": line(finding)})
             e2e_tests = [test for test in tests if test not in covered and test not in importing and test.split("/")[0] == module.split("/")[0]
                          and "/tests/e2e/" in f"/{test}/" and test.endswith(".py")]
             if e2e_tests and module.endswith(".py"):
