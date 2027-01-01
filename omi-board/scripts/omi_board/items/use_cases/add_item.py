@@ -1,6 +1,6 @@
 from ..domain.catalog import KINDS, LEVELS, PRIORITIES, RISKS, TASK_KINDS, check_value
 from . import close_parent
-from .check_parent import check as check_parent
+from .check_parent import check as check_parent, check_repo
 from ..ports import Ports
 
 
@@ -13,6 +13,7 @@ def add_item(p: Ports, prefix, kind, title, *, body="", priority="p2", risk=None
     check_parent(p, kind, parent_row)
     if repo is None and parent_row and parent_row["kind"] in TASK_KINDS:
         repo = parent_row["repo_path"]
+    check_repo("the sub-task", repo, parent_row)
     number = p.items.next_number()
     key = f"{prefix}-{number}"
     values = {"project_id": 1, "number": number, "key": key, "kind": kind, "title": title,

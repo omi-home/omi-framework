@@ -168,6 +168,21 @@ def test_plan_feature_with_number_zero_moves_under_epic(board):
     assert _row(board, feature)["parent"] == epic
 
 
+def test_repo_mismatch_under_a_group_is_refused(board):
+    bug = _add(board, "bug", "B", repo="sandbox/api")
+    good = _add(board, "task", "G", repo="sandbox/api")
+    item = _add(board, "task", "T", repo="sandbox/other")
+    conn, p = board
+    with transaction(conn), pytest.raises(BoardError) as exc:
+        move_items(p, [good, item], bug, "main")
+    assert str(exc.value) == (
+        f"{item} is in repo sandbox/other, {bug} in sandbox/api: "
+        "a sub-task works in the repo of its group; give both the same --repo"
+    )
+    assert _row(board, good)["parent"] is None
+    assert _row(board, item)["parent"] is None
+
+
 def test_repo_mismatch_moves_with_warning(board):
     feature = _add(board, "feature", "F", repo="a")
     bug = _add(board, "bug", "B", repo="b")

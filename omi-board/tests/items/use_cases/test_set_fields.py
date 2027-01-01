@@ -76,6 +76,29 @@ def test_set_fields_refuses_an_item_with_a_child_under_a_task(board):
     assert str(exc.value) == f"{item} has sub-tasks: only one level is allowed"
 
 
+def test_set_fields_refuses_a_parent_in_another_repo(board):
+    conn, p = board
+    bug = _add(board, "bug", "B", repo="sandbox/api")
+    item = _add(board, "task", "T", repo="sandbox/other")
+    with transaction(conn), pytest.raises(BoardError) as exc:
+        set_fields(p, item, "main", parent=bug)
+    assert str(exc.value) == (
+        f"{item} is in repo sandbox/other, {bug} in sandbox/api: "
+        "a sub-task works in the repo of its group; give both the same --repo"
+    )
+    assert p.items.get_item(item)["parent_item_id"] is None
+
+
+def test_set_fields_moves_a_sub_task_with_its_repo(board):
+    conn, p = board
+    bug = _add(board, "bug", "B", repo="sandbox/api")
+    item = _add(board, "task", "T", repo="sandbox/other")
+    with transaction(conn):
+        set_fields(p, item, "main", parent=bug, repo="sandbox/api")
+    assert p.items.get_item(item)["parent_item_id"] == p.items.get_item(bug)["id"]
+    assert p.items.get_item(item)["repo_path"] == "sandbox/api"
+
+
 def test_set_fields_parent_onto_epic_with_task(board):
     conn, p = board
     _add(board, "epic", "E")

@@ -48,6 +48,19 @@ def check(p: Ports, kind: str, parent_row, item=None) -> None:
         _check_cycle(p, parent_row, item, p.items.dependencies(parent_row["id"]), moved)
 
 
+def check_repo(name: str, repo: str | None, parent_row) -> None:
+    # shortcut: only a changing parent or a new sub-task is checked, so a repo changed by hand can still
+    # differ from its group's; omi-squad's split refuses it then
+    if parent_row is None or parent_row["kind"] not in TASK_KINDS:
+        return
+    if (repo or "") == (parent_row["repo_path"] or ""):
+        return
+    raise BoardError(
+        f"{name} is in repo {repo or 'none'}, {parent_row['key']} in "
+        f"{parent_row['repo_path'] or 'none'}: a sub-task works in the repo of its group; "
+        "give both the same --repo")
+
+
 def check_reopen(p: Ports, item) -> None:
     parent_id = item["parent_item_id"]
     if parent_id is None:
