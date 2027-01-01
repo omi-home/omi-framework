@@ -369,6 +369,41 @@ class Items(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("only one level is allowed", err)
 
+    def test_hand_over_moves_the_planned_findings(self):
+        run_cli(self.root, "add", "task", "Group", "--file", "modify:a.py")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
+        key = run_cli_json(self.root, "finding", "add", "--item", "OMI-1", "--file", "a.py",
+                           "--line", "1", "--severity", "nit", "--text", "nit in a.py")["keys"][0]
+        run_cli(self.root, "finding", "plan", key, "--item", "OMI-1")
+        code, out, err = run_cli(self.root, "hand-over", "OMI-1", "OMI-2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.strip(), "OMI-1 handed over to OMI-2")
+        found = run_cli_json(self.root, "finding", "show", key)
+        self.assertEqual((found["status"], found["fixed_by"]), ("planned", "OMI-2"))
+        self.assertEqual([f["key"] for f in run_cli_json(self.root, "finding", "list", "--status", "planned")], [key])
+        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")], [("a.py", "OMI-2")])
+        help_text = subprocess.run([sys.executable, str(SCRIPT), "hand-over", "--help"],
+                                   capture_output=True, text=True, check=True).stdout
+        self.assertIn("not for use by hand", " ".join(help_text.split()))
+
+    def test_hand_over_with_a_held_lock_changes_nothing(self):
+        run_cli(self.root, "add", "task", "Group", "--file", "modify:a.py")
+        run_cli(self.root, "move", "OMI-1", "--stage", "waiting")
+        run_cli(self.root, "add", "task", "Sub", "--parent", "OMI-1", "--file", "modify:a.py")
+        run_cli(self.root, "add", "task", "Other", "--file", "modify:a.py")
+        run_cli(self.root, "lock", "OMI-3")
+        code, out, err = run_cli(self.root, "hand-over", "OMI-1", "OMI-2")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("locked: a.py (OMI-3)", err)
+        group = run_cli_json(self.root, "show", "OMI-1")
+        sub = run_cli_json(self.root, "show", "OMI-2")
+        self.assertEqual((group["status"], group["stage"]), ("todo", "waiting"))
+        self.assertEqual((sub["status"], sub["stage"]), ("todo", None))
+        self.assertEqual([(l["path"], l["key"]) for l in run_cli_json(self.root, "locks")], [("a.py", "OMI-3")])
+        sub_events = [(e["field"], e["old"], e["new"]) for e in run_cli_json(self.root, "history", "OMI-2")]
+        self.assertEqual(sub_events, [("created", None, "Sub"), ("files", None, "a.py")])
+
     def test_epic_parent_rules(self):
         # Catches: a task hung straight under an epic, or an epic nested under something.
         run_cli(self.root, "add", "epic", "E")

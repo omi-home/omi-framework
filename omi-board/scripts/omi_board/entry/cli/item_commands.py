@@ -1,8 +1,9 @@
 import sqlite3
 import sys
 
+from ...findings.use_cases import lifecycle
 from ...items.domain import catalog, sections
-from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, read_deleted, set_fields, set_files, set_plan_review, show_item, template as template_case
+from ...items.use_cases import add_files as add_files_case, add_item as add_item_case, cancel_tree as cancel_tree_case, delete_items as delete_items_case, dependencies, hand_over as hand_over_case, history as history_case, labels, links, list_items as list_items_case, move_items as move_items_case, read_deleted, set_fields, set_files, set_plan_review, show_item, template as template_case
 from ...plans.domain.plan_parser import parse_plan
 from ...shared.adapters.sqlite.backup import backup
 from ...shared.adapters.sqlite.connection import open_board
@@ -203,6 +204,16 @@ def _cmd_depend(args, conn, root):
     return _changed(args.key, ["depends_on"] if done else [])
 
 
+def _cmd_hand_over(args, conn, root):
+    p = wiring.items_ports(conn, root)
+    hand_over_case.hand_over(p, args.key, args.to, args.actor)
+    findings = wiring.findings_ports(conn)
+    released = lifecycle.release(findings, item=args.key, actor=args.actor)
+    if released:
+        lifecycle.plan(findings, released, args.to, args.actor)
+    return {"key": args.key, "to": args.to}, f"{args.key} handed over to {args.to}"
+
+
 def _cmd_files_add(args, conn, root):
     added = add_files_case.add_files(wiring.items_ports(conn, root), args.key, args.paths, args.reason, args.actor)
     return {"key": args.key, "added": added}, ", ".join(added) or f"{args.key}: no files added"
@@ -275,3 +286,8 @@ def register(sub, common, command):
 
     p = command("depend", _cmd_depend, "KEY depends on ON_KEY (or --remove)")
     p.add_argument("key"); p.add_argument("on_key"); p.add_argument("--remove", action="store_true")
+
+    hand_help = "hand a stopped item's work over to its sub-task (used by omi-squad split, not for use by hand)"
+    p = command("hand-over", _cmd_hand_over, hand_help)
+    p.description = hand_help
+    p.add_argument("key"); p.add_argument("to")

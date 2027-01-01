@@ -12,7 +12,7 @@ from ..accounts.use_cases.secret_of import secret_of as secret_of_case
 from ..coordination.adapters.sqlite_coordination import SqliteCoordination
 from ..coordination.ports import Ports as CoordinationPorts
 from ..coordination.use_cases.live_signs import live_signs as live_signs_case
-from ..coordination.use_cases.locks import locks as locks_case, unlock
+from ..coordination.use_cases.locks import lock, locks as locks_case, unlock
 from ..coordination.use_cases.queue import queue_list as queue_list_case
 from ..documents.adapters.doc_files import DocFiles
 from ..documents.adapters.sqlite_documents import SqliteDocuments
@@ -130,6 +130,9 @@ def runs_ports(conn: sqlite3.Connection, root: Path | None = None) -> RunsPorts:
 class _CoordinationLocks:
     def __init__(self, conn):
         self.conn = conn
+
+    def lock(self, key, actor):
+        return lock(coordination_ports(self.conn), key, actor)
 
     def unlock(self, key, actor):
         return unlock(coordination_ports(self.conn), key, actor)

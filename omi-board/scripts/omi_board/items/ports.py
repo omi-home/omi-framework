@@ -40,6 +40,7 @@ class Templates(Protocol):
 
 
 class Locks(Protocol):
+    def lock(self, key: str, actor: str) -> list[str]: ...
     def unlock(self, key: str, actor: str) -> list[str]: ...
 
 
