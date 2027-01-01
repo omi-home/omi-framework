@@ -105,6 +105,21 @@ class Next(unittest.TestCase):
         keys = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/p.md")]
         self.assertEqual(keys, ["OMI-3"])
 
+    def test_a_file_a_task_only_runs_does_not_hide_it(self):
+        # Catches: `next` treating a `(uses ...)` test the task only runs as a locked edited file.
+        (self.root / "docs" / "plans" / "q.md").write_text(
+            "# Q\n\n### Task 1: Holder\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n- Modify: `shared.go`\n",
+            encoding="utf-8")
+        holder = self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"][-1]
+        self.board.lock(holder)
+        (self.root / "docs" / "plans" / "r.md").write_text(
+            "# R\n\n### Task 1: Runner\n\n**Depends:** none · **Risk:** low\n\n**Files:**\n"
+            "- Test: `shared.go` (uses a.go)\n\n- [ ] **Step 1: Run it.**\n",
+            encoding="utf-8")
+        runner = self.board.call("import-plan", "docs/plans/r.md", "--repo", "sandbox/api")["created"][-1]
+        self.board.move_stage(runner, "ready")
+        self.assertIn(runner, [t["key"] for t in self._next()])
+
     def test_next_skips_tasks_already_done(self):
         # Catches: a task closed by hand (`move --status done`) left at stage ready still handed out by `next`.
         init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
