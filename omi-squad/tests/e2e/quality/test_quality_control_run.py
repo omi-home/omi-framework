@@ -193,9 +193,19 @@ class QualityControlRun(unittest.TestCase):
         self.assertFalse(list((self.fake.root / ".omi/squad/runs").glob("*/acceptance.md")))
 
     def test_no_merges_since_tag_still_passes(self):
+        self.board.move_status("OMI-1", "done")
         git(self.fake.host, "tag", "v1.0.0", self.sha)
         self.assertEqual(run(self.ports(), self.sq, "sandbox/api").kind, "passed")
         self.assertEqual(self.fake.qc_argvs(), [])
+
+    def test_a_feature_in_review_with_released_tasks_is_checked(self):
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
+        self.fake.quality_control = self.fake.quality_control_writes(
+            lambda key, sha: HEAD + PASS_ROWS)
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), 1)
+        self.assertEqual(self.status("OMI-1"), "done")
 
     def test_open_qc_bug_refuses(self):
         bug = self.board.call("add", "bug", "Quality control OMI-1.1 failed", "--repo", "sandbox/api",
