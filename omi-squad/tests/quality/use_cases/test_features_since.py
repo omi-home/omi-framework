@@ -1,4 +1,4 @@
-"""features_since: done features with a task merged after the release tag of the unit it touched."""
+"""features_since: features in review or in QC, and done ones with a task merged after the release tag of the unit it touched."""
 import json
 import tempfile
 import unittest
