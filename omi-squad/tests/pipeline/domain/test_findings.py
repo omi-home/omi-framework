@@ -154,6 +154,20 @@ class ClosedFindings(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(self._counts(line), [("risk", line)])
 
+    def test_half_fixed_finding_counts(self):
+        # Catches: `fixed` inside a parenthetical or a middle clause read as closing the finding.
+        for line in ("- a.go:L9: risk: the leak (fixed on Linux, still open on Windows)",
+                     "- a.go:L9: risk: the leak (fixed for x.go, not fixed for y.go)",
+                     "- a.go:L9: risk: the lock is not fixed when the file is closed"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [("risk", line)])
+
+    def test_bare_or_bracketed_ending_marker_closes(self):
+        for line in ("- a.go:L9: risk: the leak is fixed",
+                     "- a.go:L9: risk: the leak (fixed in abc123)"):
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [])
+
 
 class NewFindings(unittest.TestCase):
     def test_new_findings_severity(self):
@@ -189,6 +203,15 @@ class RepeatedFiles(unittest.TestCase):
 
     def test_a_line_without_a_file_counts_for_none(self):
         self.assertEqual(repeated_files("L2: risk: new\n", "L1: risk: old\n"), [])
+
+    def test_a_line_naming_outside_files_is_skipped(self):
+        # Catches: an outside-Files risk line counted as a repeated file (OMI-841).
+        self.assertEqual(
+            repeated_files("a.py:L3: risk: x. outside Files: b.py\nc.py:L2: bug: y\n",
+                           "a.py:L3: risk: x. outside Files: b.py\nd.py:L2: bug: z\n"), [])
+
+    def test_a_plain_risk_in_a_file_in_both_reviews(self):
+        self.assertEqual(repeated_files("a.py:L3: risk: x\n", "a.py:L3: risk: x\n"), ["a.py"])
 
 
 class FindingBoardParity(unittest.TestCase):

@@ -98,7 +98,7 @@ def _unproven_message(key: str, places: list[str]) -> str:
         "For each that is a check, limit, permission or error branch: remove or change it, run the test "
         "that covers it, see that test fail, and restore the code. Where no test fails, write one that does "
         f"and commit it. Then write /runs/{key}/report.md again in full with a `Proof:` line for each, and "
-        "name under `Ruling:` each one that needs no proof and why.",
+        "a line `Proof: none (<path>:<line> <why>)` for each one that needs no proof.",
     ]) + "\n"
 
 

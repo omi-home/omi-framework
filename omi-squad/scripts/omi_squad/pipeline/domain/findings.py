@@ -18,11 +18,12 @@ _CLOSED_WORD = r"(?:fixed|closed|answered)"
 _CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_END = re.compile(
-    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\b[^)]*\)|\b{_CLOSED_WORD}\b)"
+    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\s*\))"
     r"[\s.!?,;:)*\]'\"]*$", re.I)
 _OPEN_END = re.compile(
     rf"\b(?:(?:not\s+yet|not|never)\s+{_CLOSED_WORD}|still\s+open)\b[\s.!?,;:)*\]'\"]*$", re.I)
 _NOT_CLOSED = re.compile(r"\b(?:(?:not\s+yet|not|never)\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
+_CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}[\s.!?,;:)*\]'\"]*$", re.I)
 
 
 def _closed(line: str) -> bool:
@@ -33,7 +34,8 @@ def _closed(line: str) -> bool:
         return False
     if _CLOSED_END.search(tail):
         return True
-    return bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail)) and not _NOT_CLOSED.search(line)
+    return (not _NOT_CLOSED.search(line)
+            and bool(_CLOSED_START.match(line) or _CLOSED_AFTER.search(tail) or _CLOSED_LAST.search(tail)))
 
 
 def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
@@ -58,6 +60,8 @@ def repeated_files(text: str, previous: str = "") -> list[str]:
     def files(lines: list[tuple[str, str]]) -> set[str]:
         found = set()
         for severity, line in lines:
+            if "outside Files:" in line:
+                continue
             if severity in ("bug", "risk") and (m := FINDING.match(line)) and m.group(1):
                 found.add(m.group(1))
         return found
