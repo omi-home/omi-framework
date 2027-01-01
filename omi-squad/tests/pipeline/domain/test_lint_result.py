@@ -3,7 +3,7 @@ import unittest
 
 from fake_ports import lint_payload, violation
 from omi_squad.pipeline.domain.lint_result import (blocking, gate_text, linter_output, names_path, removed_comment_lines,
-                                                  returnable, review_lines, ruled_comments, untested_lines)
+                                                  returnable, review_lines, ruled_comments, unproven, untested_lines)
 
 
 class LintResult(unittest.TestCase):
@@ -94,6 +94,15 @@ class LintResult(unittest.TestCase):
                          + ["- and 1 more, see summary.md"])
         self.assertEqual(len(untested_lines(places[:30])), 31)
 
+    def test_unproven_names_each_branch_and_works_without_the_key(self):
+        # Catches: an older omi-lint's JSON without `unproven` breaking the gate, or branches left unnamed.
+        branch = violation("unproven-branch", "a.py", "new refusal branch has no Proof line", line=4,
+                           fix="prove it, or say in the report why it needs no proof")
+        self.assertEqual(unproven(lint_payload(unproven=[branch])),
+                         ["a.py:4: [unproven-branch] new refusal branch has no Proof line "
+                          "→ prove it, or say in the report why it needs no proof"])
+        self.assertEqual(unproven(lint_payload()), [])
+        self.assertEqual(unproven({"unproven": []}), [])
 
     def test_ruled_comments_are_the_excused_lost_comments(self):
         # Catches: an excused file outside Files read as a removed comment, or an omi-lint from before `ruled`

@@ -277,6 +277,115 @@ class ProofNudge(PipelineBase):
                 stop = run_task(self.ports(), self.sq, "OMI-2", start="gate", gate_result=result)
                 self.assertEqual((stop.detail, self.fake.harness_argvs()), ("review reached", []))
 
+    PROOF = ("a.go:1 x -> t.py::t failed",)
+    UNPROVEN = ("omi-lint found new branches without a `Proof:` line:",
+                "- a.py:4: [unproven-branch] new refusal branch has no Proof line "
+                "→ prove it, or say in the report why it needs no proof",
+                "For each that is a check, limit, permission or error branch: remove or change it, run the test "
+                "that covers it, see that test fail, and restore the code. Where no test fails, write one that "
+                "does and commit it. Then write /runs/OMI-2/report.md again in full with a `Proof:` line for "
+                "each, and name under `Ruling:` each one that needs no proof and why.")
+
+    def _unproven(self, *lines, **extra):
+        return lint_payload(unproven=[
+            violation("unproven-branch", "a.py", "new refusal branch has no Proof line", line=n,
+                      fix="prove it, or say in the report why it needs no proof")
+            for n in lines], **extra)
+
+    def _capture_nudge(self, rounds, *lines, **extra):
+        """Run with `self.fake.engineer_lint_plan` starting with the given unproven branches; return the message."""
+        seen = []
+        first, rest = rounds
+        self.fake.engineer_lint_plan = [self._unproven(*lines, **extra)]
+        stop = self._run(first, {**rest, "also": lambda key, cwd: seen.append(
+            (self.fake.runs(key) / "proof-nudge.md").read_text(encoding="utf-8"))})
+        return stop, seen[0]
+
+    def test_unproven_branch_is_asked_for_once_with_the_proof_message(self):
+        # Catches: an unproven branch reaching the gate unasked, counted as an attempt, or nudged without its lines.
+        stop, message = self._capture_nudge(({"proof": self.PROOF}, {"proof": self.PROOF}), 4)
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual((self._messages(), self._attempts()), ([self.NUDGE], 0))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertEqual(message.splitlines(), list(self.UNPROVEN))
+
+    def test_second_report_leaving_it_unproven_goes_to_the_gate(self):
+        # Catches: asking for missing proofs twice when the engineer did not add them on the first resume.
+        self.fake.engineer_lint_plan = [self._unproven(4), self._unproven(4)]
+        stop = self._run({"proof": self.PROOF}, {"proof": self.PROOF})
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual((self._messages(), self._attempts()), ([self.NUDGE], 0))
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+
+    def test_low_risk_is_not_nudged_for_an_unproven_branch(self):
+        # Catches: an unproven branch resuming an engineer on a low risk task.
+        self.fake.engineer_lint_plan = [self._unproven(4)]
+        stop = self._run({"proof": self.PROOF}, risk="low")
+        self.assertEqual((stop.kind, self._messages()), ("merged", []), stop.detail)
+
+    def test_no_lint_result_or_one_without_unproven_is_not_nudged(self):
+        # Catches: an older omi-lint's JSON without `unproven` (or no result at all) asking for proofs anyway.
+        for kind in ("without-key", "no-file"):
+            with self.subTest(kind=kind):
+                self.tearDown()
+                self.setUp()
+                if kind == "without-key":
+                    self.fake.engineer_lint_plan = [lint_payload()]
+                    stop = self._run({"proof": self.PROOF})
+                else:
+                    with mock.patch("omi_squad.agents.use_cases.agent_run.lint_job",
+                                    return_value=("gate_job", "no-such-lint-job")):
+                        stop = self._run({"proof": self.PROOF})
+                self.assertEqual((stop.kind, self._messages()), ("merged", []), stop.detail)
+
+    def test_violations_and_an_unproven_branch_proof_message_first_then_the_new_result(self):
+        # Catches: `return_lint` eating the proof request, or reading the first run's result after the resume.
+        first = violation("hidden-test", "a_test.go", "pytest cannot collect test_b")
+        second = violation("lost-tests", "b_test.go", "loses 5 test definitions (-5 +0)")
+        seen = []
+        self.fake.engineer_lint_plan = [self._unproven(4, change=[first]), lint_payload(second)]
+        stop = self._run(
+            {"proof": self.PROOF},
+            {"proof": self.PROOF, "also": lambda key, cwd: seen.append(
+                (self.fake.runs(key) / "proof-nudge.md").read_text(encoding="utf-8"))},
+            {"proof": self.PROOF, "also": lambda key, cwd: seen.append(
+                (self.fake.runs(key) / "lint-1.md").read_text(encoding="utf-8"))})
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual((self._messages(), self._attempts()),
+                         ([self.NUDGE, "/runs/OMI-2/lint-1.md"], 0))
+        self.assertEqual(seen[0].splitlines(), list(self.UNPROVEN))
+        self.assertIn("b_test.go", seen[1])
+        self.assertNotIn("a_test.go", seen[1])
+
+    def test_unproven_resume_that_ends_at_quota_keeps_the_one_request(self):
+        # Catches: a quota stop on the proof resume using up the task's one request, or not being returned.
+        self.fake.engineer_lint_plan = [self._unproven(4)]
+        with mock.patch.object(run_task_use.fix_round_use, "fix_round",
+                               side_effect=[Stop("OMI-2", "quota", "resting")]):
+            stop = self._run({"proof": self.PROOF})
+        self.assertEqual((stop.kind, stop.detail), ("quota", "resting"))
+        self.assertNotIn("proof_nudged", RunState(self.sq).load("OMI-2"))
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual(self._messages()[-1], self.NUDGE)
+
+    def test_twenty_five_unproven_branches_show_twenty_and_the_count(self):
+        # Catches: flooding the message with every branch, or dropping the rest without saying how many.
+        stop, message = self._capture_nudge(({"proof": self.PROOF}, {"proof": self.PROOF}), *range(1, 26))
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        lines = message.splitlines()
+        self.assertEqual(lines[0], "omi-lint found new branches without a `Proof:` line:")
+        self.assertEqual(lines[1:21], [f"- a.py:{n}: [unproven-branch] new refusal branch has no Proof line "
+                                       "→ prove it, or say in the report why it needs no proof" for n in range(1, 21)])
+        self.assertEqual(lines[21], "- and 5 more")
+        self.assertEqual(lines[22:], list(self.UNPROVEN[2:]))
+
+    def test_no_proof_line_gets_todays_message_even_with_unproven_branches(self):
+        # Catches: a report with no `Proof:` line at all being sent the unproven message instead of today's.
+        stop, message = self._capture_nudge(({"proof": ()}, {"proof": self.PROOF}), 4)
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertIn("Your report has no `Proof:` line.", message)
+        self.assertNotIn("omi-lint found new branches", message)
 
     def test_a_nudge_that_never_ran_is_asked_for_again(self):
         # Catches: a resume ending at quota or infra before the engineer ran using up the task's one request.

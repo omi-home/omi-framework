@@ -13,6 +13,11 @@ def blocking(result: dict) -> list[dict]:
     return result["change"] + (result["new"] if result["mode"] == "block" else [])
 
 
+def unproven(result: dict) -> list[str]:
+    """New branches omi-lint found without a `Proof:` line, as lines; empty in an older result without the key."""
+    return [line(v) for v in result.get("unproven", [])]
+
+
 def names_path(ruling: str, path: str) -> bool:
     """True when `ruling` names `path` whole, not as a part of a longer path."""
     return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-])", ruling) is not None
