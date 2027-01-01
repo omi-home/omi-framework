@@ -84,7 +84,8 @@ class CheckPlanNames(unittest.TestCase):
 
     def test_path_in_no_app_is_unregistered(self):
         cfg, source, _ = setup(self.tmp, NEXT_APPS, {"web/.keep": ""})
-        text = plan("- Create: `newapp/src/a.ts`")
+        text = (plan("- Create: `newapp/src/a.ts`", task=1) + "\n"
+                + plan("- Create: `newapp/src/a.ts`", task=2))
         self.assertEqual(check_plan_names(cfg, text, source), [])
         self.assertEqual(unregistered(cfg, text, source), ["newapp/src/a.ts"])
 

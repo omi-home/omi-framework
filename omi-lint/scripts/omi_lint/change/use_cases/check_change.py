@@ -49,9 +49,9 @@ def _candidates(path: str, repo: str) -> list[str]:
 
 
 def _in_repo(path: str) -> bool:
-    """False for an absolute path (POSIX or Windows) or one with `..`: git refuses to read it."""
+    """False for an empty path, an absolute one (POSIX or Windows) or one with `..`: git refuses to read it."""
     windows = PureWindowsPath(path)
-    return not windows.anchor and ".." not in windows.parts
+    return bool(path) and not windows.anchor and ".." not in windows.parts
 
 
 def _proof_files(path: str, task: LintTask, source: ChangeSource, changed: list[str]) -> list[str]:

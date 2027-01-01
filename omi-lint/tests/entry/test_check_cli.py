@@ -592,13 +592,14 @@ class TaskRulings(unittest.TestCase):
         return ws, run
 
     def test_proof_path_outside_the_repo_is_refused_not_an_error(self):
-        # Catches: an absolute or `../` proof path reaching git, which fails ("outside repository") and
-        # makes the check exit 2, so the task stops for main instead of the engineer fixing the line.
+        # Catches: an absolute, `../` or repo-folder-only proof path reaching git, which fails ("outside
+        # repository" or an empty pathspec) and makes the check exit 2, so the task stops for main instead
+        # of the engineer fixing the line.
         ws, run = self._test_only_change()
         self.assertEqual(run("Proof: pkg/b.py:1 removed -> test_one failed\n"), (0, "omi-lint: the change is OK\n"
                                                                                    "linters: off\n"))
         for path in (f"{ws}/work/pkg/b.py", "/etc/hostname", "C:/work/pkg/b.py", "C:\\work\\pkg\\b.py",
-                     "../pkg/b.py", "..\\pkg\\b.py"):
+                     "../pkg/b.py", "..\\pkg\\b.py", "work/"):
             with self.subTest(path=path):
                 code, out = run(f"Proof: {path}:1 removed -> test_one failed\n")
                 self.assertEqual(code, 1, out)

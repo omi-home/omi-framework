@@ -41,7 +41,6 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             continue
         migration_rels = files.migration_files(cfg.root, app)
         created: dict[str, set[str]] = {}
-        left: dict[str, set[str]] = {}
         gone: dict[str, set[str]] = {}
         forwards: dict[str, str] = {}
         parsed: list[tuple[str, list]] = []
@@ -55,7 +54,6 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
             parsed.append((rel, tables))
             forward = _forward(rel, text)
             if rel.endswith(".sql"):
-                left[rel] = tables_left(forward)
                 gone[rel] = tables_gone(forward)
                 forwards[rel] = forward
             else:
@@ -67,7 +65,8 @@ def check_migrations(cfg, files: MigrationSource, state: StateStore, update_stat
         before: set[str] = set()
         for pos, rel in enumerate(sql_rels):
             after = tables_left(forwards[rel], before)
-            created[rel] = (left[rel] | (after - before)) - set().union(*(gone[later] for later in sql_rels[pos + 1:]))
+            created[rel] = (tables_left(forwards[rel]) | (after - before)) - set().union(
+                *(gone[later] for later in sql_rels[pos + 1:]))
             before = after
         for rel, tables in parsed:  # a foreign key may be added in a later migration file
             for table in tables:
