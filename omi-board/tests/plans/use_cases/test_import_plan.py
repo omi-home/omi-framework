@@ -320,6 +320,7 @@ USES_A, USES_B = "- Test: `t.py` (uses a.py)", "- Test: `t.py` (uses b.py)"
 @pytest.mark.parametrize("first, second, depends, locks_both", [
     pytest.param((USES_A, "Go."), (USES_B, "Go."), False, True, id="both-run"),
     pytest.param((USES_A, "Extend `t.py`."), (USES_B, "Go."), False, True, id="first-edits"),
+    pytest.param((USES_A, "Go."), ("- Modify: `t.py`", "Go."), False, True, id="second-edits"),
     pytest.param((USES_A, "Extend `t.py`."), (USES_B, "Extend `t.py`."), True, False, id="both-name-it-in-a-step"),
     pytest.param(("- Test: `t.py`", "Go."), ("- Test: `t.py`", "Go."), True, False, id="plain-tests"),
     pytest.param(("- Modify: `a.py`", "Go."), ("- Modify: `a.py`", "Go."), True, False, id="both-modify"),
