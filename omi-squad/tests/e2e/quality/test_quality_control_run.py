@@ -1,6 +1,7 @@
 """quality-control end to end on the fake Docker: criteria, the scripted agent, acceptance.md, bugs, accept."""
 import dataclasses
 import json
+import subprocess
 import tempfile
 import time
 import unittest
@@ -206,6 +207,67 @@ class QualityControlRun(unittest.TestCase):
         self.assertEqual(stop.kind, "passed")
         self.assertEqual(len(self.fake.qc_argvs()), 1)
         self.assertEqual(self.status("OMI-1"), "done")
+
+    def test_recheck_uses_the_files_of_sub_tasks(self):
+        # Catches: _feature_files reading a group's Files, so a merge to a sub-task's file carries PASS over.
+        key = quality_control._chore_key(self.board, "sandbox/api")
+        ports = self.ports()
+        ports.reports.make_run_folder(key)
+        criteria = quality_control.criteria_for(self.board.show("OMI-1"), ports.docs.read)
+        ports.reports.write_criteria(key, criteria)
+        rows = HEAD + "".join(f"| {r['id']} | PASS | ran it |  |  |\n" for r in criteria)
+        ports.reports.write_report(key, f"develop: {self.sha}\n\n{rows}")
+        group = self.board.call("add", "task", "Group", "--parent", "OMI-1", "--repo", "sandbox/api",
+                                "--file", "modify:group.py")["key"]
+        self.board.call("add", "task", "Part", "--parent", group, "--repo", "sandbox/api",
+                        "--file", "modify:part.py")
+        self.board.move_status("OMI-1", "in_review")
+        self.fake.push_to_develop({"part.py": "part\n"})
+        plan_sync(wiring.plan_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: rows)
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), 1)
+
+    def test_zero_criteria_with_a_merged_sub_task_names_the_feature(self):
+        # Catches: the no-criteria error naming the group above a merged sub-task instead of its feature.
+        self.board.move_status("OMI-1", "todo")
+        feature = self.board.call("add", "feature", "F", "--repo", "sandbox/api")["key"]
+        group = self.board.call("add", "task", "G", "--parent", feature, "--repo", "sandbox/api")["key"]
+        sub = self.board.call("add", "task", "S", "--parent", group, "--repo", "sandbox/api")["key"]
+        state = self.fake.runs(sub)
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": self.sha}}))
+        self.board.move_status(sub, "done")
+        self.board.move_status(feature, "done")
+        with mock.patch.object(quality_control, "criteria_for", return_value=[]):
+            with self.assertRaises(SquadError) as ctx:
+                run(self.ports(), self.sq, "sandbox/api")
+        self.assertIn(f"Each needs a feature in review, in QC or done with a spec or plan: OMI-1 (todo), "
+                      f"{feature} (done)", str(ctx.exception))
+
+    def test_a_feature_with_only_sub_tasks_merged_is_checked(self):
+        # Catches: quality control naming the group instead of the feature above a merged sub-task,
+        # so a done feature whose work came through sub-tasks is never checked.
+        git(self.fake.host, "tag", "v1.0.0", self.sha)
+        (self.fake.host / "part.txt").write_text("part\n", encoding="utf-8")
+        git(self.fake.host, "add", "-A"); git(self.fake.host, "commit", "-q", "-m", "feat: part")
+        sha = git(self.fake.host, "rev-parse", "HEAD")
+        subprocess.run(["git", "-C", str(self.fake.host), "push", "-q", str(self.fake.hub()), "develop"], check=True)
+        group = self.board.call("add", "task", "Split work", "--parent", "OMI-1", "--repo", "sandbox/api")["key"]
+        sub = self.board.call("add", "task", "Part one", "--parent", group,
+                              "--repo", "sandbox/api", "--file", "modify:part.txt")["key"]
+        state = self.fake.runs(sub)
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "state.json").write_text(json.dumps({"merge_result": {"kind": "merged", "detail": sha}}))
+        self.board.move_status(sub, "done")
+        self.board.move_status("OMI-1", "done")
+        self.fake.quality_control = self.fake.quality_control_writes(lambda key, sha: HEAD + PASS_ROWS)
+        stop = run(self.ports(), self.sq, "sandbox/api")
+        self.assertEqual(stop.kind, "passed")
+        self.assertEqual(len(self.fake.qc_argvs()), 1)
+        criteria = (self.fake.runs(self.qc_item()["key"]) / "criteria.md").read_text(encoding="utf-8")
+        self.assertIn("OMI-1.1", criteria)
 
     def test_open_qc_bug_refuses(self):
         bug = self.board.call("add", "bug", "Quality control OMI-1.1 failed", "--repo", "sandbox/api",

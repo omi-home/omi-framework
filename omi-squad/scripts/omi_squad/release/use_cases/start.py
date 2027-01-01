@@ -11,6 +11,7 @@ from ..domain.changelog import _prepend, changelog
 from ..domain.versions import next_version
 from ..ports import Ports
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.kinds import is_group, owner_of
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
@@ -30,14 +31,19 @@ def _start_plugins(p: Ports, sq: Squad, repo: str, units: list[dict]) -> dict:
 
     # folder -> features whose done tasks touch it (the board list is read once for every unit).
     folder_features: dict[str, set[str]] = {}
-    for item in p.board.call("list", "--repo", repo):
-        if item.get("kind") in ("task", "bug", "chore") and item.get("status") == "done" and item.get("parent"):
+    items = p.board.call("list", "--repo", repo)
+    by_key = {i["key"]: i for i in items}
+    for item in items:
+        if not is_group(item) and item.get("kind") in ("task", "bug", "chore") and item.get("status") == "done":
+            owner = owner_of(item, by_key)
+            if not owner:
+                continue
             for f in item.get("files", []):
                 path = f["path"] if isinstance(f, dict) else str(f)
                 for unit in units:
                     folder = unit["folder"]
                     if path == folder or path.startswith(folder + "/"):
-                        folder_features.setdefault(folder, set()).add(item["parent"])
+                        folder_features.setdefault(folder, set()).add(owner)
     claimed = set().union(*folder_features.values()) if folder_features else set()
     # Rows no unit claims (no done task under a unit folder): disclose them in every changed unit,
     # never silently drop the accepted CANNOT_CHECK disclosure from the release.

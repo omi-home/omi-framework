@@ -219,6 +219,21 @@ class FeaturesSinceTests(unittest.TestCase):
         self.assertEqual(features_since(p, "repo", tasks), features[:3])
         self.assertEqual(calls, [("list", "--repo", "repo")])
 
+    def test_a_merged_sub_task_counts_for_the_feature(self):
+        # Catches: features_since taking the group above a merged sub-task as the owner, so no criteria are written.
+        from pathlib import PurePosixPath
+        feature = {"key": "OMI-9", "kind": "feature", "status": "done"}
+        group = {"key": "OMI-10", "kind": "task", "status": "done", "parent": "OMI-9", "sub_tasks": ["OMI-11"]}
+        sub = {"key": "OMI-11", "kind": "task", "status": "done", "parent": "OMI-10"}
+        items = [feature, group, sub]
+        p = SimpleNamespace(board=SimpleNamespace(call=lambda *a: items),
+                            state=SimpleNamespace(merge_sha=lambda key: ("s1", None) if key == "OMI-11" else (None, None)),
+                            release=SimpleNamespace(plugins=lambda host: None,
+                                                    last_tag=lambda host, pattern: None),
+                            git=SimpleNamespace(before=lambda host, sha, tag: False))
+        sq = SimpleNamespace(root=PurePosixPath("/w"))
+        self.assertEqual(_since(p, sq), [feature])
+
     def test_features_since_takes_in_review_and_in_qc_without_unreleased_work(self):
         features = [{"key": key, "kind": kind, "status": status}
                     for key, kind, status in (("OMI-9", "feature", "in_review"),

@@ -12,6 +12,7 @@ from .features_since import features_since, unreleased_tasks
 from .parent_status import settle, start
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
+from ...shared.domain.kinds import is_group, owner_of
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
@@ -34,8 +35,11 @@ def _chore_key(board: Board, repo: str) -> str:
 def _feature_files(board: Board, feature_key: str) -> set[str]:
     """Repo-relative files of the done tasks under a feature (its task files)."""
     files = set()
-    for item in board.call("list", "--repo", board.show(feature_key).get("repo") or ""):
-        if item.get("parent") == feature_key and item.get("kind") in ("task", "bug", "chore"):
+    items = board.call("list", "--repo", board.show(feature_key).get("repo") or "")
+    by_key = {i["key"]: i for i in items}
+    for item in items:
+        if not is_group(item) and owner_of(item, by_key) == feature_key \
+                and item.get("kind") in ("task", "bug", "chore"):
             for f in item.get("files", []):
                 files.add(f["path"] if isinstance(f, dict) else str(f))
     return files
@@ -219,9 +223,11 @@ def run(p: Ports, sq: Squad, repo: str) -> Stop:
     criteria = merge_equal(written)
     if not criteria:
         if unreleased:
+            items = p.board.call("list", "--repo", repo)
+            by_key = {i["key"]: i for i in items}
             parents = []
             for task in unreleased:
-                parent = task.get("parent")
+                parent = owner_of(task, by_key)
                 label = f"{parent} ({p.board.show(parent).get('status')})" if parent else "none"
                 if label not in parents:
                     parents.append(label)

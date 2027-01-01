@@ -1,5 +1,6 @@
 """Features to check: features in review or in QC, and done ones with a task merged after the release tag that would contain it."""
 from ..ports import Ports
+from ...shared.domain.kinds import owner_of
 from ...shared.domain.squad import Squad
 
 
@@ -39,8 +40,9 @@ def features_since(p: Ports, repo: str, unreleased: list[dict]) -> list[dict]:
 
     On a marketplace repo a merge counts as released only in the tag of a unit whose folder it
     touched: another unit's later tag must not release it."""
-    parents = {task.get("parent") for task in unreleased}
     items = p.board.call("list", "--repo", repo)
+    by_key = {i["key"]: i for i in items}
+    parents = {owner_of(task, by_key) for task in unreleased}
     return [item for item in items if item.get("kind") in ("feature", "nfr", "change")
             and (item.get("status") in ("in_review", "in_qc")
                  or item.get("status") == "done" and item["key"] in parents)]

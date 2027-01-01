@@ -324,6 +324,41 @@ class Packet(unittest.TestCase):
         self.assertNotIn("## Also fix", text)
         self.assertEqual(self.board.finding("show", f1)["status"], "open")
 
+    def test_a_sub_task_gets_the_text_of_its_group(self):
+        # Catches: a sub-task packet missing the group's introduction, or the spec linked only on the feature.
+        body = "## What\n\nSplit introduction.\n\n## Done when\n\nAll parts done.\n"
+        group = self.board.call("add", "task", "Split group", "--body", body, "--parent", "OMI-1",
+                                "--repo", "sandbox/api")["key"]
+        sub = self.board.call("add", "task", "First part",
+                              "--body", "## What\n\nPart one body.\n\n## Done when\n\nPart one done.\n",
+                              "--parent", group, "--repo", "sandbox/api", "--file", "modify:web/a.go")["key"]
+        text = self._packet(sub)
+        part = (f"## Part of {group}: Split group\n\n{body.strip()}\n\n"
+                f"The text above introduces all parts of {group}. Your task is only the part below.")
+        self.assertIn(part, text)
+        self.assertLess(text.index("Branch:"), text.index(part))
+        self.assertLess(text.index(part) + len(part), text.index("## Task\n"))
+        self.assertIn(f"/runs/{sub}/context/spec/shop.md", text)
+        self.assertTrue((self.runs(sub) / "context" / "spec" / "shop.md").exists())
+        self.assertIn("Part one body.", text)
+
+    def test_a_sub_task_of_a_bug_without_a_feature(self):
+        # Catches: a sub-task under a feature-less bug failing to build a packet, or copying a missing feature.
+        body = ("## Observed\n\nBroken.\n\n## Expected\n\nWhole.\n\n## Repro\n\n1. Run.\n\n"
+                "## Where\n\nsandbox/api\n")
+        bug = self.board.call("add", "bug", "Broken bug", "--body", body, "--repo", "sandbox/api")["key"]
+        sub = self.board.call("add", "task", "Fix part",
+                              "--body", "## What\n\nFix one.\n\n## Done when\n\nFixed.\n",
+                              "--parent", bug, "--repo", "sandbox/api", "--file", "modify:web/a.go")["key"]
+        text = self._packet(sub)
+        self.assertIn(f"## Part of {bug}: Broken bug\n\n{body.strip()}\n\n"
+                      f"The text above introduces all parts of {bug}. Your task is only the part below.", text)
+        self.assertIn("## Context\n\n(none)\n", text)
+
+    def test_a_task_has_no_part_of_section(self):
+        # Catches: an ordinary task's packet prefixed with the group's introduction.
+        self.assertNotIn("## Part of ", self._packet())
+
 
 class CopyContextSelection(unittest.TestCase):
     """Packet selection with in-memory files: spec/plan links, design folders, design-system file."""
