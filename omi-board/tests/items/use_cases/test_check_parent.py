@@ -7,6 +7,7 @@ from helpers import make_root
 from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.check_parent import check
+from omi_board.items.use_cases.dependencies import add_dependency
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -185,3 +186,39 @@ class CheckParent(unittest.TestCase):
             with self.subTest(name):
                 kind, parent_row, item = setup()
                 check(self.p, kind, parent_row, item)
+
+    def test_a_move_that_closes_a_cycle_is_refused(self):
+        def t_depends_on_x_x_depends_on_g():
+            feature = self._add("feature", "F")
+            group = self._add("task", "G", parent=feature)
+            self._add("task", "S", parent=group)
+            x = self._add("task", "X", parent=feature)
+            t = self._add("task", "T", parent=feature)
+            with transaction(self.conn):
+                add_dependency(self.p, t, x, "main")
+                add_dependency(self.p, x, group, "main")
+            return (self._row(group), self._row(t),
+                    f"dependency cycle: {group} -> {t} -> {x} -> {group}")
+
+        def g_depends_on_x_x_depends_on_t():
+            feature = self._add("feature", "F")
+            group = self._add("task", "G", parent=feature)
+            self._add("task", "S", parent=group)
+            x = self._add("task", "X", parent=feature)
+            t = self._add("task", "T", parent=feature)
+            with transaction(self.conn):
+                add_dependency(self.p, group, x, "main")
+                add_dependency(self.p, x, t, "main")
+            return (self._row(group), self._row(t),
+                    f"dependency cycle: {t} -> {x} -> {t}")
+
+        cases = {
+            "T depends on X, X depends on G, then T moves under G": t_depends_on_x_x_depends_on_g,
+            "G depends on X, X depends on T, then T moves under G": g_depends_on_x_x_depends_on_t,
+        }
+        for name, setup in cases.items():
+            with self.subTest(name):
+                parent_row, item, message = setup()
+                with self.assertRaises(BoardError) as caught:
+                    check(self.p, "task", parent_row, item)
+                self.assertEqual(str(caught.exception), message)

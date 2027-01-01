@@ -226,3 +226,30 @@ def test_sub_tasks_leave_out_a_feedback_report(board):
         conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
                      " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
     assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2"]
+
+
+def test_waiting_on(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "Y", parent="OMI-1")
+        add_item(p, "OMI", "task", "G", parent="OMI-1")
+        add_item(p, "OMI", "task", "S", parent="OMI-3")
+        add_item(p, "OMI", "task", "C", parent="OMI-3")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-3")
+        add_item(p, "OMI", "task", "X")
+        ids = {key: repo.get_item(key)["id"] for key in
+               ("OMI-1", "OMI-2", "OMI-3", "OMI-4", "OMI-5", "OMI-6", "OMI-7")}
+        set_fields(p, "OMI-5", "main", status="cancelled", reason="no")
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (ids["OMI-6"],))
+        repo.add_dependency(ids["OMI-1"], ids["OMI-2"], False)
+        repo.add_dependency(ids["OMI-3"], ids["OMI-7"], False)
+        repo.add_dependency(ids["OMI-4"], ids["OMI-3"], False)
+        repo.add_dependency(ids["OMI-4"], ids["OMI-7"], False)
+    keys = lambda item_ids: [repo.key_of(i) for i in item_ids]
+    assert keys(repo.waiting_on(ids["OMI-1"])) == ["OMI-2"]
+    assert keys(repo.waiting_on(ids["OMI-3"])) == ["OMI-7", "OMI-4"]
+    assert keys(repo.waiting_on(ids["OMI-4"])) == ["OMI-3", "OMI-7"]
+    assert keys(repo.waiting_on(ids["OMI-6"])) == ["OMI-7"]
+    assert repo.waiting_on(ids["OMI-7"]) == []

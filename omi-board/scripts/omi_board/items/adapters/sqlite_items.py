@@ -1,6 +1,8 @@
 from omi_board.shared.adapters.sqlite.connection import transaction, update_row
 from omi_board.shared.domain.errors import BoardError
 
+from ..domain.catalog import TASK_KINDS
+
 
 class SqliteItems:
     def __init__(self, conn):
@@ -203,7 +205,7 @@ class SqliteItems:
                 for item_id, number, key, kind, status, stage, parent in rows]
 
     def item_dict(self, row, full=False):
-        from ..domain.catalog import TASK_KINDS, effective_level
+        from ..domain.catalog import effective_level
         iid = row["id"]
         data = {
             "key": row["key"], "kind": row["kind"], "title": row["title"],
@@ -246,6 +248,19 @@ class SqliteItems:
         return [row[0] for row in self.conn.execute(
             "SELECT depends_on_item_id FROM item_dependencies WHERE item_id=?", (item_id,)
         )]
+
+    def waiting_on(self, item_id):
+        row = self.conn.execute("SELECT kind, parent_item_id FROM items WHERE id=?", (item_id,)).fetchone()
+        ids = self.dependencies(item_id)
+        if row["kind"] in TASK_KINDS:
+            ids += [r[0] for r in self.conn.execute(
+                "SELECT id FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
+                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)", (item_id,))]
+        if row["parent_item_id"] is not None:
+            parent = self.conn.execute("SELECT kind FROM items WHERE id=?", (row["parent_item_id"],)).fetchone()
+            if parent["kind"] in TASK_KINDS:
+                ids += self.dependencies(row["parent_item_id"])
+        return list(dict.fromkeys(ids))
 
     def add_dependency(self, item_id, depends_on_id, remove):
         sql = "DELETE FROM item_dependencies WHERE item_id=? AND depends_on_item_id=?" if remove else "INSERT OR IGNORE INTO item_dependencies(item_id,depends_on_item_id) VALUES (?,?)"

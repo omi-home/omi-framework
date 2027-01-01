@@ -47,3 +47,50 @@ def test_dependency_cycle_and_self_refused(board):
         with pytest.raises(BoardError) as exc:
             add_dependency(p, "OMI-1", "OMI-1", "main")
         assert str(exc.value) == "OMI-1 cannot depend on itself"
+
+
+def test_cycles_through_a_group(tmp_path, subtests):
+    cases = [
+        ("X depends on G, then S depends on X",
+         [("OMI-4", "OMI-2"), ("OMI-3", "OMI-4")],
+         "dependency cycle: OMI-3 -> OMI-4 -> OMI-2 -> OMI-3"),
+        ("G depends on X, then X depends on S",
+         [("OMI-2", "OMI-4"), ("OMI-4", "OMI-3")],
+         "dependency cycle: OMI-4 -> OMI-3 -> OMI-4"),
+        ("X depends on S, then G depends on X",
+         [("OMI-4", "OMI-3"), ("OMI-2", "OMI-4")],
+         "dependency cycle: OMI-3 -> OMI-4 -> OMI-3"),
+        ("S depends on its own G",
+         [("OMI-3", "OMI-2")],
+         "dependency cycle: OMI-3 -> OMI-2 -> OMI-3"),
+        ("G depends on its own S",
+         [("OMI-2", "OMI-3")],
+         "dependency cycle: OMI-3 -> OMI-3"),
+        ("S2 depends on its sibling S1",
+         [("OMI-5", "OMI-3")],
+         None),
+    ]
+    for name, steps, message in cases:
+        with subtests.test(name):
+            conn = open_board(make_root(tmp_path / name))
+            try:
+                p = items_ports(conn)
+                with transaction(conn):
+                    add_item(p, "OMI", "feature", "F")
+                    add_item(p, "OMI", "task", "G", parent="OMI-1")
+                    add_item(p, "OMI", "task", "S1", parent="OMI-2")
+                    add_item(p, "OMI", "task", "X", parent="OMI-1")
+                    add_item(p, "OMI", "task", "S2", parent="OMI-2")
+                for key, on_key in steps[:-1]:
+                    with transaction(conn):
+                        assert add_dependency(p, key, on_key, "main") is True
+                key, on_key = steps[-1]
+                with transaction(conn):
+                    if message is None:
+                        assert add_dependency(p, key, on_key, "main") is True
+                    else:
+                        with pytest.raises(BoardError) as exc:
+                            add_dependency(p, key, on_key, "main")
+                        assert str(exc.value) == message
+            finally:
+                conn.close()

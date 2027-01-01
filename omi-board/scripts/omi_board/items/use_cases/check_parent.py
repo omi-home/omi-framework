@@ -3,6 +3,7 @@ from ..domain.catalog import TASK_KINDS
 from ..domain.catalog import check_parent as check_catalog_parent
 from ..domain.groups import is_group, running
 from ..ports import Ports
+from .dependencies import check_cycle
 
 
 def check(p: Ports, kind: str, parent_row, item=None) -> None:
@@ -30,3 +31,7 @@ def check(p: Ports, kind: str, parent_row, item=None) -> None:
             and p.items.has_agent_runs(parent_row["id"])):
         raise BoardError(f"{key} has started work and waits to run again: "
                          "run it to its next stop, then add the sub-tasks")
+    if item is not None:
+        check_cycle(p, parent_row["id"], item["id"])
+        for dep in p.items.dependencies(parent_row["id"]):
+            check_cycle(p, item["id"], dep)

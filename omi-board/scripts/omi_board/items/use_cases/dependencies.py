@@ -1,6 +1,13 @@
+from ..domain.catalog import TASK_KINDS
 from ..domain.cycles import cycle_path
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
+
+
+def check_cycle(p: Ports, item_id: int, depends_on_id: int) -> None:
+    path = cycle_path(item_id, depends_on_id, p.items.waiting_on)
+    if path:
+        raise BoardError("dependency cycle: " + " -> ".join(p.items.key_of(i) for i in path))
 
 
 def add_dependency(p: Ports, key, depends_on_key, actor):
@@ -8,9 +15,10 @@ def add_dependency(p: Ports, key, depends_on_key, actor):
     other = p.items.get_item(depends_on_key)
     if item["id"] == other["id"]:
         raise BoardError(f"{key} cannot depend on itself")
-    path = cycle_path(item["id"], other["id"], p.items.dependencies)
-    if path:
-        raise BoardError("dependency cycle: " + " -> ".join(p.items.key_of(item_id) for item_id in path))
+    check_cycle(p, item["id"], other["id"])
+    if item["kind"] in TASK_KINDS:
+        for child_key in p.items.item_dict(item)["sub_tasks"]:
+            check_cycle(p, p.items.get_item(child_key)["id"], other["id"])
     changed = p.items.add_dependency(item["id"], other["id"], False)
     if changed:
         p.items.log_event(item["id"], actor, "depends_on", None, depends_on_key)
