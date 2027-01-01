@@ -17,7 +17,8 @@ def next_tasks(p: Ports, sq: Squad, plan_rel: str | None = None) -> list[dict]:
             continue
         if any(status.get(dep) != "done" for dep in item["depends_on"]):
             continue
-        if any(held.get((item["repo"] or "", f["path"]), item["key"]) != item["key"] for f in item["files"]):
+        if any(held.get((item["repo"] or "", f["path"]), item["key"]) != item["key"]
+               for f in item["files"] if not f.get("run_only")):
             continue
         found.append({"key": item["key"], "title": item["title"], "level": item["effective_level"]})
     return found

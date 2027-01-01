@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..domain.report import _criterion_texts, parse_report
+from ..domain.report import _criterion_sources, _criterion_texts, parse_report
 from ...shared.adapters.git import Git
 from ...shared.domain.errors import SquadError
 from ...shared.domain.paths import hub_path, runs_dir
@@ -15,8 +15,9 @@ from ...shared.domain.squad import Squad
 
 
 def write_criteria(path: Path, rows: list[dict]) -> None:
-    Path(path).write_text("".join(f"- {row['id']}: {row['text']} (from {row['source']})\n" for row in rows),
-                          encoding="utf-8", newline="\n")
+    Path(path).write_text(
+        "".join(f"- {row['id']}: {' '.join(row['text'].split())} (from {row['source']})\n" for row in rows),
+        encoding="utf-8", newline="\n")
 
 
 class ReportFiles:
@@ -79,6 +80,11 @@ class ReportFiles:
         """id -> criterion text from the chore's criteria.md ({} when there is none)."""
         path = Path(runs_dir(self.sq, key)) / "criteria.md"
         return _criterion_texts(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def criterion_sources(self, key: str) -> dict[str, str]:
+        """id -> criterion source from the chore's criteria.md ({} when there is none)."""
+        path = Path(runs_dir(self.sq, key)) / "criteria.md"
+        return _criterion_sources(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def copy_context(self, key: str, rel_paths: list[str]) -> None:
         """Copy each workspace file to `runs/<key>/context/<rel_path>`; a path that is not a file is skipped."""

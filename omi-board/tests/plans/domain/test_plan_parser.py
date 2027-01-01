@@ -118,6 +118,42 @@ class Unaffected(unittest.TestCase):
         self.assertEqual(task["unaffected"], [])
 
 
+class RunOnly(unittest.TestCase):
+    TASK = "### Task 1: A\n\n`t/test_a.py` is run.\n\n**Files:**\n{files}\n\n**Depends:** none\n\n{below}\n"
+    USES = "- Modify: `a.py`\n- Test: `t/test_a.py` (uses a.py)"
+
+    def _task(self, files=USES, below="- [ ] **Step 1:** change `a.py`."):
+        return parse_plan(self.TASK.format(files=files, below=below))["tasks"][0]
+
+    def test_a_uses_test_is_run_only(self):
+        task = self._task()
+        self.assertEqual(task["run_only"], ["t/test_a.py"])
+        self.assertEqual(task["files"], [("modify", "a.py"), ("test", "t/test_a.py")])
+
+    def test_a_uses_test_named_in_a_step_is_edited(self):
+        for below in ("- [ ] **Step 1:** extend `t/test_a.py`.", "- [ ] **Step 1:** extend test_a.py.",
+                      "- [ ] **Step 1:** run `test_a.py::Case::test_x`.",
+                      "**Interfaces:**\n\n```\npytest t/test_a.py\n```", "| `test_a.py` | one row |"):
+            with self.subTest(below=below):
+                self.assertEqual(self._task(below=below)["run_only"], [])
+
+    def test_a_longer_file_name_does_not_name_the_test(self):
+        # Catches: a search for the bare text, which finds test_a.py in the name of another file.
+        self.assertEqual(self._task(below="Extend `t/my_test_a.py` and `t/test_a.pyi`.")["run_only"], ["t/test_a.py"])
+
+    def test_a_plain_test_is_edited(self):
+        self.assertEqual(self._task(files="- Test: `t/test_a.py`")["run_only"], [])
+        self.assertEqual(self._task(files="- Test: `t/test_a.py` (new cases)")["run_only"], [])
+
+    def test_a_uses_test_in_another_bullet_is_edited(self):
+        # Catches: only the first bullet of a path deciding, so a Modify below its Test is not seen.
+        uses = "- Test: `t/test_a.py` (uses a.py)"
+        for other in ("- Modify: `t/test_a.py`", "- Create: `t/test_a.py`", "- Test: `t/test_a.py`"):
+            for files in (f"{uses}\n{other}", f"{other}\n{uses}"):
+                with self.subTest(files=files):
+                    self.assertEqual(self._task(files=files)["run_only"], [])
+
+
 class Fixes(unittest.TestCase):
     TASK = "### Task 1: A\n\n{extra}\n"
 

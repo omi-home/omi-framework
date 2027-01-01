@@ -219,6 +219,27 @@ class FeaturesSinceTests(unittest.TestCase):
         self.assertEqual(features_since(p, "repo", tasks), features[:3])
         self.assertEqual(calls, [("list", "--repo", "repo")])
 
+    def test_features_since_takes_in_review_and_in_qc_without_unreleased_work(self):
+        features = [{"key": key, "kind": kind, "status": status}
+                    for key, kind, status in (("OMI-9", "feature", "in_review"),
+                                              ("OMI-10", "feature", "in_qc"),
+                                              ("OMI-11", "feature", "done"),
+                                              ("OMI-12", "feature", "in_progress"),
+                                              ("OMI-13", "feature", "todo"),
+                                              ("OMI-14", "epic", "in_review"))]
+        tasks = [{"key": f"T-{i}", "kind": "task", "parent": f["key"], "status": "done"}
+                 for i, f in enumerate(features)]
+        calls = []
+
+        def call(*args):
+            calls.append(args)
+            return features + tasks
+
+        p = SimpleNamespace(board=SimpleNamespace(call=call))
+        self.assertEqual(features_since(p, "repo", []), features[:2])
+        self.assertEqual(features_since(p, "repo", tasks[3:5]), features[:2])
+        self.assertEqual(calls, [("list", "--repo", "repo"), ("list", "--repo", "repo")])
+
 
 class HostPathOnly(unittest.TestCase):
     def test_host_repo_is_a_path_value_passed_to_the_ports(self):

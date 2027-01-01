@@ -49,3 +49,21 @@ def test_lock_same_path_in_another_repo_is_free(board):
         set_fields(ip, "OMI-2", "main", repo="web")
         lock(cp, "OMI-1", "main")
         assert lock(cp, "OMI-2", "main") == ["b.py"]
+
+
+def test_two_items_that_only_run_a_file_lock_together(board):
+    conn, ip, cp = board
+    with transaction(conn):
+        set_files(ip, "OMI-1", [("modify", "a.py"), ("test", "t.py")], "main", run_only=["t.py"])
+        set_files(ip, "OMI-2", [("modify", "b.py"), ("test", "t.py")], "main", run_only=["t.py"])
+        assert lock(cp, "OMI-1", "main") == ["a.py"]
+        assert lock(cp, "OMI-2", "main") == ["b.py"]
+
+
+def test_an_item_that_edits_a_file_locks_beside_one_that_runs_it(board):
+    conn, ip, cp = board
+    with transaction(conn):
+        set_files(ip, "OMI-1", [("test", "t.py")], "main")
+        set_files(ip, "OMI-2", [("test", "t.py")], "main", run_only=["t.py"])
+        assert lock(cp, "OMI-1", "main") == ["t.py"]
+        assert lock(cp, "OMI-2", "main") == []

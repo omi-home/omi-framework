@@ -30,3 +30,16 @@ def test_set_files_rejects_bad_action(board):
         add_item(p, "OMI", "task", "T")
         with pytest.raises(BoardError):
             set_files(p, "OMI-1", [("delete", "a.py")], "main")
+
+
+def test_set_files_sees_a_change_of_run_only(board):
+    conn, p = board
+    files = [("modify", "a.py"), ("test", "b.py")]
+    with transaction(conn):
+        add_item(p, "OMI", "task", "T")
+        assert set_files(p, "OMI-1", files, "main") is True
+        assert set_files(p, "OMI-1", files, "main", run_only=["b.py"]) is True
+        assert [tuple(r) for r in p.items.files_of(1)] == [("modify", "a.py", 0), ("test", "b.py", 1)]
+        assert set_files(p, "OMI-1", files, "main", run_only=["b.py"]) is False
+        assert set_files(p, "OMI-1", files, "main") is True
+        assert [tuple(r) for r in p.items.files_of(1)] == [("modify", "a.py", 0), ("test", "b.py", 0)]

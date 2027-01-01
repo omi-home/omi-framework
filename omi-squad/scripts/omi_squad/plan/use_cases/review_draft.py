@@ -1,5 +1,5 @@
 """review-draft <plan>: the script checks, then an independent reviewer on the plan's text, recorded on the board."""
-from ..domain.draft_request import finding_line, request, task_numbers, unreadable
+from ..domain.draft_request import finding_line, plain_findings, request, task_numbers, unreadable
 from ..ports import Board, Ports
 from ...pipeline.domain.findings import new_findings
 from ...pipeline.domain.stops import Stop
@@ -21,7 +21,7 @@ def _chore_key(board: Board, repo: str) -> str:
 
 
 def _script_checks(p: Ports, plan_rel: str, repo: str) -> tuple[list[str], list[str]]:
-    """The lines to fix of files-check and of the plan check, without those of closed tasks; the size warnings."""
+    """The lines to fix of files-check and of the plan check, without those of closed tasks; the warnings."""
     checked = p.board.call("files-check", plan_rel, "--repo", repo)
     tasks = p.board.tasks_of_plan(plan_rel)
     closed = {t["plan_task_number"] for t in tasks if t["status"] in ("done", "cancelled")}
@@ -45,7 +45,7 @@ def _findings_stop(plan_rel: str, findings: list[dict]) -> Stop:
 
 
 def review_draft(p: Ports, sq: Squad, plan_rel: str, repo: str, answers: str | None = None) -> tuple[Stop, list[str]]:
-    """Returns the stop, whose key is the plan's path, and the size warnings. `answers` is the text of the answers
+    """Returns the stop, whose key is the plan's path, and the warnings. `answers` is the text of the answers
     file."""
     lines, warnings = _script_checks(p, plan_rel, repo)
     if lines:
@@ -98,9 +98,13 @@ def _run(p: Ports, sq: Squad, plan_rel: str, repo: str, key: str, shown: dict) -
     written = p.runs.read(key, "review.md")
     if not (written or "").strip():
         return Stop(plan_rel, "blocked", "the reviewer wrote no review.md")
+    written = plain_findings(written)
     found = [line for severity, line in new_findings(written) if severity != "nit"]
     if unreadable(written):
-        return Stop(plan_rel, "blocked", f"a finding could not be read: runs/{key}/review.md")
+        detail = (f"a finding could not be read: runs/{key}/review.md; to keep this review, write its findings as "
+                  "'plan.md:L<a>: <bug|risk|q>: <text>' to a file and run "
+                  f"'omi_board.py doc review-add {plan_rel} --version {version} --round {round_} --from <file>'")
+        return Stop(plan_rel, "blocked", detail)
     # Only the lines counted here: the board would also record an earlier finding restated as fixed.
     p.board.call("doc", "review-add", plan_rel, "--version", version, "--round", str(round_), "--from", "-",
                  stdin="\n".join(found or ["No findings."]) + "\n")

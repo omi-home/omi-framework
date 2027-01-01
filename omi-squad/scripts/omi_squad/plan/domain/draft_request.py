@@ -20,6 +20,9 @@ A `nit` is not written."""
 _FINDING_LIKE = re.compile(r"[:L]\d+.*\b(bug|risk|q)\b\W{0,3}:", re.I)
 _NO_FINDINGS = re.compile(r"^\s*(?:- )?(?:\*\*)?No findings\.?(?:\*\*)?\.?\s*$", re.M)
 _TASK = re.compile(r"### Task (\d+):")
+_PLAIN_FINDING = re.compile(
+    r"^(?:[-*] )?(?:\d+\. )?`?(plan\.md:L\d+(?:-L?\d+)?):?(?: \[Task \d+\])?:? "
+    r"(bug|risk|nit|q): (.*)$")
 
 
 def task_numbers(plan: str) -> list[int]:
@@ -56,6 +59,16 @@ def unreadable(review: str) -> bool:
         if not inside and _FINDING_LIKE.search(line) and not FINDING.match(line):
             return True
     return False
+
+
+def plain_findings(review: str) -> str:
+    """Rewrite each finding that names its task as `plan.md:L<a>: <severity>: <text>`; leave other lines alone."""
+    inside, lines = False, []
+    for line in review.splitlines():
+        if HEADING.match(line) or PREVIOUS.match(line):
+            inside = bool(PREVIOUS.match(line))
+        lines.append(line if inside else _PLAIN_FINDING.sub(r"\1: \2: \3", line))
+    return "\n".join(lines) + ("\n" if review.endswith("\n") else "")
 
 
 def finding_line(finding: dict) -> str:

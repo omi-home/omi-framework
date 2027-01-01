@@ -9,6 +9,7 @@ _TITLE = re.compile(r"^# (.+?)(?:\s+(?:Implementation\s+)?Plan)?\s*$")
 _TASK = re.compile(r"^### Task (\d+):\s*(.+?)\s*$")
 _HEADING = re.compile(r"^#{1,3} ")
 _FILES_BULLET = re.compile(r"^[-*]\s+(Create|Modify|Test|Unaffected):\s*(.*)$")
+_USES = re.compile(r"\(uses\s+[^)]+\)")
 _DEPENDS = re.compile(r"\*\*Depends:\*\*\s*([^·]*)")
 _FIXES = re.compile(r"(?:^|·)\s*\*\*Fixes:\*\*\s*([^·]*)")
 _FIXES_WORD = re.compile(r"[A-Za-z0-9_-]+")
@@ -80,17 +81,25 @@ def _depends(text: str) -> list[int]:
     return sorted(found)
 
 
+def _names(text: str, path: str) -> bool:
+    """`text` holds the last segment of `path`, alone or at the end of a path, not as a part of a longer file name."""
+    return bool(re.search(rf"(?<![\w.-]){re.escape(path.rsplit('/', 1)[-1])}(?!\w|\.\w)", text))
+
+
 def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "plan") -> dict:
-    task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "unaffected": [], "depends": [],
-            "fixes": [], "risk": None, "level": None, "design": None}
+    task = {"number": number, "title": title, "body": "\n".join(lines).strip(), "files": [], "run_only": [], "unaffected": [],
+            "depends": [], "fixes": [], "risk": None, "level": None, "design": None}
+    uses, edited, below, listed = set(), set(), [], False   # below: the lines after the Files list
     seen, in_files, got_depends, got_fixes, reason = set(), False, False, False, ""
     for line, fenced in _unfenced(lines):
         if fenced:
             in_files = False
+            if listed:
+                below.append(line)
             continue
         stripped = line.strip()
         if stripped.startswith("**Files:**"):
-            in_files = True
+            in_files = listed = True
             continue
         bullet = _FILES_BULLET.match(stripped)
         if in_files and not bullet and re.match(r"[-*]\s", stripped) and not line[:1].isspace():
@@ -104,12 +113,16 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             task["unaffected"].extend(p for p in _paths(bullet.group(2)) if p not in task["unaffected"])
             continue
         if in_files and bullet:
+            only_uses = bullet.group(1) == "Test" and _USES.search(bullet.group(2))
             for path in _paths(bullet.group(2)):
+                (uses if only_uses else edited).add(path)
                 if path not in seen:
                     seen.add(path)
                     task["files"].append((bullet.group(1).lower(), path))
             continue
         in_files = False
+        if listed:
+            below.append(line)
         if not got_depends and (m := _DEPENDS.search(line)):
             task["depends"], got_depends = _depends(m.group(1)), True
         if not got_fixes and (m := _FIXES.search(line)):
@@ -127,6 +140,8 @@ def _parse_task(number: int, title: str, lines: list[str], plan_name: str = "pla
             reason = (m.group(2) or "").strip()
         if task["design"] is None and (m := _DESIGN.search(line)):
             task["design"] = m.group(1)
+    text = "\n".join(below)
+    task["run_only"] = [path for _, path in task["files"] if path in uses - edited and not _names(text, path)]
     if task["level"] and task["risk"] and LEVELS.index(task["level"]) < RISKS.index(task["risk"]):
         if not reason:
             raise BoardError(f"{plan_name}: Task {number}: Level {task['level']} is below Risk {task['risk']}:"

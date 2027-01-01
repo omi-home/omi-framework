@@ -58,6 +58,12 @@ def _sync_links(p: Ports, key, wanted: set, actor) -> bool:
     return changed
 
 
+def _needs(task: dict, earlier: dict) -> bool:
+    """Both tasks edit a file, or `task` has one that `earlier` creates: its gate runs that file, so it must exist."""
+    paths, run_only = {path for _, path in task["files"]}, {*task["run_only"], *earlier["run_only"]}
+    return any(path in paths and (action == "create" or path not in run_only) for action, path in earlier["files"])
+
+
 def _sync_dependencies(p: Ports, plan_rel: str, task_keys: dict[int, str], wanted: dict[int, set[int]],
                        actor) -> set[str]:
     """Make dependencies between this plan's tasks equal `wanted`. A dependency on a task the plan no longer has is
@@ -210,16 +216,15 @@ def import_plan(p: Ports, plan_path, *, repo: str | None, actor: str) -> dict:
         key, created, did = _upsert(p, prefix, plan_rel, task["number"], "task", task["title"], task["body"],
                                     task["risk"], task["level"], repo, feature, milestone, actor,
                                     fill_repo=inferred)
-        did |= p.items.set_files(key, task["files"], actor)
+        did |= p.items.set_files(key, task["files"], actor, run_only=task["run_only"])
         did |= _sync_links(p, key, base_links | ({("design", task["design"])} if task["design"] else set()), actor)
         did |= (p.items.add_label if task["design"] else p.items.remove_label)(key, "ui", actor)
         did |= p.feedback.set_plan_fixes(key, task["fixes"])
         record(key, created, did)
         task_keys[task["number"]] = key
-        paths = {path for _, path in task["files"]}
         wanted[task["number"]] = set(task["depends"]) | {
             earlier["number"] for earlier in plan["tasks"]
-            if earlier["number"] < task["number"] and paths & {path for _, path in earlier["files"]}}
+            if earlier["number"] < task["number"] and _needs(task, earlier)}
     changed |= _sync_dependencies(p, plan_rel, task_keys, wanted, actor) - set(result["created"])
 
     result["updated"] = sorted(changed, key=lambda k: int(k.rsplit("-", 1)[1]))

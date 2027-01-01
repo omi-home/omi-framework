@@ -35,7 +35,7 @@ methods), grep its callers and list each one that must change as `Modify:`. In a
 that has grown unwieldy is fine.
 
 For each file a task modifies, list every test that uses it (imports the module, or reads the file when it is not code) as `Test:` in
-that task. A test you judge unaffected by the change goes on the task's Unaffected line instead,
+that task. Write a test the task only runs as `- Test: \`path\` (uses <module>)`, the form `files-check --fix` writes: it does not make tasks wait for each other. A test you judge unaffected by the change goes on the task's Unaffected line instead,
 with the reason: `- Unaffected: \`path/to/test.py\` (fixtures only)`. `init` refuses a plan with a
 test missing from both.
 
@@ -65,7 +65,7 @@ test missing from both.
   - verification step: the command and the output that means it passed. Run steps name only the task's own test files (or test ids), never a whole test folder or
     suite, because the gate runs the configured suites after the engineer; a pytest step on whole files adds `-n 10 --dist worksteal`. One test command per test root: two plugins or packages whose tests share a top-level module name (`helpers`) cannot be collected together;
   - another task's output: point to its Interfaces block, don't repeat its code.
-- Risk is what can break, not the size: high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks sharing a file depend on each other.
+- Risk is what can break, not the size: high when the task touches auth, money, schema or migrations, concurrency, or input from outside; medium for a non-trivial change of behaviour in shared code or across modules; low for the rest. Depends lists the tasks whose output this one consumes; tasks that edit the same file depend on each other; a (uses ...) test counts as edited only when the task's text below Files names it.
 - Level is the cheapest engineer that fits: low is mechanical and fully specified; medium is an ordinary task in one module with interfaces given; high crosses modules, concurrency, security or secrets, schema, an open algorithm, or failed once at medium. Level defaults to the Risk; a lower Level needs a reason (every case is listed): `**Level:** low (cherry-pick only)`. `import-plan` refuses a Level below the Risk with no reason in `(...)`.
 - A task that removes tests on purpose adds `**Tests:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of test definitions or assertion lines.
 - A task that deletes comments on purpose adds `**Comments:** may drop (<reason>)` on its own line of the task; otherwise the gate refuses a net loss of comment, docstring or `shortcut:` lines.
@@ -124,6 +124,7 @@ is not permission to break. Each line gets its test in the owning task.]
 - Create: `exact/path/to/file.py`
 - Modify: `exact/path/to/existing.py:123-145`
 - Test: `tests/exact/path/to/test.py`
+- Test: `tests/exact/path/to/run_only_test.py` (uses exact/path/to/existing.py)
 - Unaffected: `tests/exact/path/to/other_test.py` (reason it is not affected)
 
 **Depends:** Task 2, Task 3 (or `none`) · **Risk:** low | medium | high · **Level:** low | medium | high

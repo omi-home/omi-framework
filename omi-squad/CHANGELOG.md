@@ -1,3 +1,22 @@
+## 0.28.0 (2027-01-01)
+
+### Features
+
+- next offers a task that only runs a locked test
+
+### Fixes
+
+- let the agent write to OpenCode's temp folder
+- check a feature in review whose tasks are released
+- write each criterion on one line in criteria.md
+- count a deleted feature's row for the one that shares it
+- give the first OpenCode run of a container its cost
+- read a plan finding that names its task
+
+### Other
+
+- call the returned list "the warnings" (F-325)
+
 ## 0.27.0 (2026-12-31)
 
 ### Features

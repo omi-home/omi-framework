@@ -76,7 +76,7 @@ When every task is merged, `<omi-squad> review-plan docs/plans/<plan>.md` in the
 ## Quality control
 
 When the user says release, first `<omi-squad> quality-control <repo>` in the background: the
-`quality-control-engineer` checks every feature finished since the last release tag against its written
+`quality-control-engineer` checks every feature in review, and every done one with work since the last release tag, against its written
 acceptance criteria and writes `acceptance.md` for the current `develop` sha. `passed` → release below. `failed` → the bug items run like any task, then quality-control again (untouched PASS rows carry over). Each feature is `in_qc` while it runs and `done` only if every criterion passed.
 `cannot_check` → list them to the user; only their explicit acceptance (`quality-control accept --reason`)
 lets the release go, and the accepted rows land in the CHANGELOG under `### Not verified`. `omi_board.py squad-config set quality_control_docker on` (default `off`) checks on the host's real Docker; the user decides, as its agent can then reach every container, volume and file of the host.

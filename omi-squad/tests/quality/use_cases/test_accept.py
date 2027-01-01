@@ -13,6 +13,7 @@ from omi_squad.quality.use_cases import accept as accept_module
 from omi_squad.quality.use_cases.accept import accept, not_verified
 from omi_squad.shared.adapters.git import Git
 from omi_squad.shared.domain.errors import InfraError
+from omi_squad.shared.domain.paths import runs_dir
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -182,6 +183,42 @@ class SharedCriterion(unittest.TestCase):
         self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n| OMI-8.1 | PASS | ran it |  |  |\n")
         self.assertEqual((self.board.items["OMI-1"]["status"], self.board.items["OMI-2"]["status"]),
                          ("done", "done"))
+
+    def test_a_shared_criterion_of_a_deleted_feature_settles_the_other(self):
+        # Catches: a deleted feature's PASS row not counting for the other feature that shares its criterion.
+        del self.board.items["OMI-1"]
+        (runs_dir(self.sq, "OMI-9") / "criteria.md").write_text(
+            "- OMI-1.1: It runs (from docs/specs/s.md:Acceptance criteria)\n", encoding="utf-8")
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual(self.board.items["OMI-2"]["status"], "done")
+        self.assertEqual(self.warnings.lines, [])
+
+    def test_a_cannot_check_row_of_a_deleted_feature_does_not_settle_the_other(self):
+        del self.board.items["OMI-1"]
+        (runs_dir(self.sq, "OMI-9") / "criteria.md").write_text(
+            "- OMI-1.1: It runs (from docs/specs/s.md:Acceptance criteria)\n"
+            "- OMI-1.2: It shows a page (from docs/specs/s.md:Acceptance criteria)\n", encoding="utf-8")
+        self.reports.write_report("OMI-9", "develop: abc123\n\n" + HEAD
+                                  + "| OMI-1.1 | CANNOT_CHECK | no browser |  |  |\n"
+                                    "| OMI-1.2 | CANNOT_CHECK | no browser |  |  |\n")
+        accept(self.p, self.sq, "sandbox/api", ["OMI-1.2"], "checked by hand")
+        self.assertEqual(self.board.items["OMI-2"]["status"], "in_review")
+
+    def test_a_deleted_features_row_with_another_text_does_not_settle_the_other(self):
+        del self.board.items["OMI-1"]
+        (runs_dir(self.sq, "OMI-9") / "criteria.md").write_text(
+            "- OMI-1.1: Something else (from docs/specs/s.md:Acceptance criteria)\n", encoding="utf-8")
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual(self.board.items["OMI-2"]["status"], "in_review")
+
+    def test_a_wrapped_success_paragraph_shared_with_a_deleted_feature_settles_the_other(self):
+        # Catches: a multi-line criterion written across lines in criteria.md, so its source and text are lost.
+        self.p.docs.read = lambda path: "## Success\nThe feature runs\n\n  and shows a page.\n"
+        del self.board.items["OMI-1"]
+        self.reports.write_criteria("OMI-9", [{"id": "OMI-1.1", "text": "The feature runs\n\n  and shows a page.",
+                                               "source": "docs/specs/s.md:Success"}])
+        self.accept_last_open("| OMI-1.1 | PASS | ran it |  |  |\n")
+        self.assertEqual(self.board.items["OMI-2"]["status"], "done")
 
 
 def row(id_, result, evidence, accepted=None):

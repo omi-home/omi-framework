@@ -1,7 +1,7 @@
 """Accepting CANNOT_CHECK rows by hand, and the release gate on the newest report for a sha."""
 from .features_since import features_since, unreleased_tasks
 from .parent_status import settle
-from ..domain.criteria import criteria_for
+from ..domain.criteria import criteria_for, with_deleted_rows
 from ..domain.report import _render_report, _with_partial, _with_texts, partial_line, stand_in
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
@@ -38,6 +38,8 @@ def accept(p: Ports, sq: Squad, repo: str, ids: list[str] | None, reason: str) -
         features += [item for item in features_since(p, repo, unreleased_tasks(p, sq, repo))
                      if item["key"] not in seen]
         criteria = [row for feature in features for row in criteria_for(feature, p.docs.read)]
+        criteria = with_deleted_rows(criteria, rows, set(items),
+                                     p.reports.criterion_texts(key), p.reports.criterion_sources(key))
     p.reports.write_report(key, text)
     settle(p, criteria, rows)
     return {"repo": repo, "key": key, "sha": sha, "accepted": accepted, "reason": reason,

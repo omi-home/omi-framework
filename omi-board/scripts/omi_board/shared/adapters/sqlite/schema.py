@@ -665,6 +665,8 @@ HAVING sum(a.item_id = a.parent_id) = 0
 ORDER BY count(*);
 DROP TABLE temp.parent_status;
 """,
+    # 21: item_files.run_only: 1 = a test the task only runs, so it is not locked; every row the board has stays 0.
+    "ALTER TABLE item_files ADD COLUMN run_only INTEGER NOT NULL DEFAULT 0 CHECK (run_only IN (0,1));",
 ]
 
 # Columns added to migration 4 while it is unreleased: (version, table, column, definition, fill SQL or None). A dev

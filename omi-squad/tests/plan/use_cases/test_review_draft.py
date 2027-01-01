@@ -380,12 +380,20 @@ class ReviewDraft(unittest.TestCase):
                 self.build(Board(), review=review, runs={KEY: {"review.md": RISK}})
                 self.assert_not_recorded("blocked", "the reviewer wrote no review.md")
 
+    def test_a_finding_with_its_task_is_recorded(self):
+        self.build(Board(), review="plan.md:L5 [Task 2] risk: a caller in b.go is in no Files")
+        self.assertEqual("findings", self.stop().kind)
+        self.assertEqual(RISK, self.board.stdin["review-add"].strip())
+
     def test_a_finding_that_cannot_be_read_is_blocked(self):
+        detail = (f"a finding could not be read: runs/{KEY}/review.md; to keep this review, write its findings as "
+                  "'plan.md:L<a>: <bug|risk|q>: <text>' to a file and run "
+                  f"'omi_board.py doc review-add {PLAN} --version 3 --round 1 --from <file>'")
         for line in ("plan.md, L5 (Task 2): bug: no such function", "plan.md:L5: bug: ", "plan.md:120: risk: y",
-                     "src/a.go:L9: bug: x"):
+                     "src/a.go:L9: bug: x", "plan.md:L5 [Task 2] Bug: x"):
             with self.subTest(line=line):
                 self.build(Board(), review=f"{RISK}\n{line}\n")
-                self.assert_not_recorded("blocked", f"a finding could not be read: runs/{KEY}/review.md")
+                self.assert_not_recorded("blocked", detail)
 
     def test_a_finding_that_names_no_file_is_recorded(self):
         self.build(Board(), review="L9: bug: x\n")

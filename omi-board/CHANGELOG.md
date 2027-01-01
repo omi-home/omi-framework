@@ -1,3 +1,13 @@
+## 0.27.0 (2027-01-01)
+
+### Features
+
+- lock only the files a task edits
+
+### Other
+
+- an edit after a task that only runs the file needs no dependency
+
 ## 0.26.0 (2026-12-31)
 
 ### Features
