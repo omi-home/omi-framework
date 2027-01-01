@@ -16,11 +16,21 @@ class Proof:
     path: str
     lines: tuple[int, ...]
     tests: tuple[str, ...]
+    spans: tuple[tuple[int, int], ...]
 
 
 def _lines(spec: str) -> tuple[int, ...]:
     """`3,7-9` as (3, 7, 9): a range gives its first and last line."""
     return tuple(int(n) for part in spec.split(",") for n in dict.fromkeys(part.split("-")))
+
+
+def _spans(spec: str) -> tuple[tuple[int, int], ...]:
+    """`3,7-9` as ((3, 3), (7, 9)): one pair per part of the line list."""
+    spans = []
+    for part in spec.split(","):
+        ends = [int(n) for n in part.split("-")]
+        spans.append((ends[0], ends[-1]))
+    return tuple(spans)
 
 
 def _tests(after: str) -> tuple[str, ...]:
@@ -48,5 +58,6 @@ def parse_proofs(report: str) -> tuple[list[Proof], list[int]]:
             continue
         after = m.group("rest").rsplit(" -> ", 1)[1]
         proofs.append(Proof(report_line=number, path=m.group("path"), lines=_lines(m.group("lines")),
-                            tests=() if m.group("path").endswith(_FREE_TEXT) else _tests(after)))
+                            tests=() if m.group("path").endswith(_FREE_TEXT) else _tests(after),
+                            spans=_spans(m.group("lines"))))
     return proofs, malformed
