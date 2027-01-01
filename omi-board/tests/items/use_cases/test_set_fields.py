@@ -3,6 +3,7 @@ from helpers import make_root
 
 from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
+from omi_board.items.use_cases.dependencies import add_dependency
 from omi_board.items.use_cases.history import history
 from omi_board.items.use_cases.set_fields import set_fields
 from omi_board.items.use_cases.show_item import get_item
@@ -152,3 +153,66 @@ def test_a_cancelled_group_can_be_opened_again(board):
         set_fields(p, group, "main", status="todo")
     assert get_item(p, group)["status"] == "done"
     assert (get_item(p, feature)["status"], get_item(p, feature)["plan_review"]) == ("done", "clean")
+
+
+def test_opening_a_cancelled_sub_task_again(tmp_path, subtests):
+    def setup_board(name):
+        conn = open_board(make_root(tmp_path / name))
+        p = items_ports(conn)
+        with transaction(conn):
+            add_item(p, "OMI", "feature", "F")
+            add_item(p, "OMI", "task", "G", parent="OMI-1")
+            add_item(p, "OMI", "task", "S", parent="OMI-2")
+            add_item(p, "OMI", "task", "X", parent="OMI-1")
+            set_fields(p, "OMI-3", "main", status="cancelled", reason="dropped")
+        return conn, p
+
+    with subtests.test("S depends on X, X depends on G"):
+        conn, p = setup_board("cycle")
+        try:
+            with transaction(conn):
+                add_dependency(p, "OMI-3", "OMI-4", "main")
+                add_dependency(p, "OMI-4", "OMI-2", "main")
+            before = [(e["field"], e["old"], e["new"]) for e in history(p, "OMI-3")]
+            with pytest.raises(BoardError) as exc:
+                set_fields(p, "OMI-3", "main", status="todo")
+            assert str(exc.value) == "dependency cycle: OMI-2 -> OMI-3 -> OMI-4 -> OMI-2"
+            assert get_item(p, "OMI-3")["status"] == "cancelled"
+            assert [(e["field"], e["old"], e["new"]) for e in history(p, "OMI-3")] == before
+        finally:
+            conn.close()
+
+    with subtests.test("S depends on X, without X depending on G"):
+        conn, p = setup_board("no-cycle")
+        try:
+            with transaction(conn):
+                add_dependency(p, "OMI-3", "OMI-4", "main")
+            with transaction(conn):
+                set_fields(p, "OMI-3", "main", status="todo")
+            assert get_item(p, "OMI-3")["status"] == "todo"
+        finally:
+            conn.close()
+
+    with subtests.test("G has only cancelled sub-tasks and is running, queued or has agent runs"):
+        states = [
+            ("running", "UPDATE items SET stage='running', status='in_progress' WHERE key='OMI-2'",
+             "OMI-2 is running (stage running): wait for its stop line, then add the sub-tasks"),
+            ("merge queue", "INSERT INTO merge_queue(item_id) VALUES (2)",
+             "OMI-2 is in the merge queue: run merge first"),
+            ("ready with runs", "UPDATE items SET stage='ready' WHERE key='OMI-2'",
+             "OMI-2 has started work and waits to run again: run it to its next stop, then add the sub-tasks"),
+        ]
+        for name, sql, message in states:
+            with subtests.test(name):
+                conn, p = setup_board("state-" + name.replace(" ", "-"))
+                try:
+                    with transaction(conn):
+                        conn.execute(sql)
+                        if name == "ready with runs":
+                            conn.execute("INSERT INTO agent_runs(item_id, slot) VALUES (2, 'eng-1')")
+                    with pytest.raises(BoardError) as exc:
+                        set_fields(p, "OMI-3", "main", status="todo")
+                    assert str(exc.value) == message
+                    assert get_item(p, "OMI-3")["status"] == "cancelled"
+                finally:
+                    conn.close()

@@ -222,3 +222,46 @@ class CheckParent(unittest.TestCase):
                 with self.assertRaises(BoardError) as caught:
                     check(self.p, "task", parent_row, item)
                 self.assertEqual(str(caught.exception), message)
+
+    def test_a_move_is_checked_as_it_is_after_it(self):
+        def t_no_longer_waits_for_x():
+            feature = self._add("feature", "F")
+            g1 = self._add("task", "G1", parent=feature)
+            t = self._add("task", "T", parent=g1)
+            g2 = self._add("task", "G2", parent=feature)
+            self._add("task", "S2", parent=g2)
+            x = self._add("task", "X", parent=feature)
+            with transaction(self.conn):
+                add_dependency(self.p, g1, x, "main")
+                add_dependency(self.p, x, g2, "main")
+            return (self._row(g2), self._row(t))
+
+        def g1_directly_depends_on_g2():
+            feature = self._add("feature", "F")
+            g1 = self._add("task", "G1", parent=feature)
+            t = self._add("task", "T", parent=g1)
+            g2 = self._add("task", "G2", parent=feature)
+            self._add("task", "S2", parent=g2)
+            with transaction(self.conn):
+                add_dependency(self.p, g1, g2, "main")
+            return (self._row(g2), self._row(t))
+
+        def g2_depends_on_g1():
+            feature = self._add("feature", "F")
+            g1 = self._add("task", "G1", parent=feature)
+            t = self._add("task", "T", parent=g1)
+            g2 = self._add("task", "G2", parent=feature)
+            self._add("task", "S2", parent=g2)
+            with transaction(self.conn):
+                add_dependency(self.p, g2, g1, "main")
+            return (self._row(g2), self._row(t))
+
+        cases = {
+            "T in G1, G1 depends on X, X depends on G2, then T moves under G2": t_no_longer_waits_for_x,
+            "T in G1, G1 depends on G2, then T moves under G2": g1_directly_depends_on_g2,
+            "T in G1, G2 depends on G1, then T moves under G2": g2_depends_on_g1,
+        }
+        for name, setup in cases.items():
+            with self.subTest(name):
+                parent_row, item = setup()
+                check(self.p, "task", parent_row, item)

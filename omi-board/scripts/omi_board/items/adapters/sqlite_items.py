@@ -249,17 +249,29 @@ class SqliteItems:
             "SELECT depends_on_item_id FROM item_dependencies WHERE item_id=?", (item_id,)
         )]
 
-    def waiting_on(self, item_id):
+    def waiting_on(self, item_id, moved=None):
         row = self.conn.execute("SELECT kind, parent_item_id FROM items WHERE id=?", (item_id,)).fetchone()
+        child_exclude = None
+        parent_id = row["parent_item_id"]
+        if moved is not None:
+            moved_id, old_id, new_id = moved
+            if item_id == old_id:
+                child_exclude = moved_id
+            if item_id == moved_id:
+                parent_id = new_id
         ids = self.dependencies(item_id)
         if row["kind"] in TASK_KINDS:
-            ids += [r[0] for r in self.conn.execute(
-                "SELECT id FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
-                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)", (item_id,))]
-        if row["parent_item_id"] is not None:
-            parent = self.conn.execute("SELECT kind FROM items WHERE id=?", (row["parent_item_id"],)).fetchone()
+            sql = ("SELECT id FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
+                   "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)")
+            params = [item_id]
+            if child_exclude is not None:
+                sql += " AND id!=?"
+                params.append(child_exclude)
+            ids += [r[0] for r in self.conn.execute(sql, params)]
+        if parent_id is not None:
+            parent = self.conn.execute("SELECT kind FROM items WHERE id=?", (parent_id,)).fetchone()
             if parent["kind"] in TASK_KINDS:
-                ids += self.dependencies(row["parent_item_id"])
+                ids += self.dependencies(parent_id)
         return list(dict.fromkeys(ids))
 
     def add_dependency(self, item_id, depends_on_id, remove):

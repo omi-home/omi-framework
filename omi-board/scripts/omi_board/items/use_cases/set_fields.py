@@ -1,7 +1,7 @@
 from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
 from ..domain.groups import is_group
 from . import close_parent
-from .check_parent import check as check_parent
+from .check_parent import check as check_parent, check_reopen
 from ..ports import Ports
 from omi_board.shared.domain.errors import BoardError
 
@@ -41,6 +41,8 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         reopening = "stage" not in fields and fields.get("status") == "todo" and item["status"] == "cancelled"
         if group and not reopening:
             raise BoardError(f"{key} has sub-tasks: its status follows them")
+        if item["status"] == "cancelled" and fields.get("status") not in (None, "cancelled"):
+            check_reopen(p, item)
     changes = {}
     shown = []
     for name, value in fields.items():
