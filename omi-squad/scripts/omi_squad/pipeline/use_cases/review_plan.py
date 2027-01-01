@@ -64,7 +64,8 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
             if p.runs.exists(key, "design"):
                 p.runs.remove_tree(p.runs.path(key, "design"))
             designs = list(dict.fromkeys(design_feature(path).as_posix()
-                                         for task in tasks for path in design_paths(task)))
+                                         for task in tasks if task.get("status") != "cancelled"
+                                         for path in design_paths(task)))
             for rel in designs:
                 p.runs.copy_design(key, rel)
             request_lines = [

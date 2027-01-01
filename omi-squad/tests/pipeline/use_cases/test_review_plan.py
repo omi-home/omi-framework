@@ -150,6 +150,29 @@ class PlanReview(PipelineBase):
         self.assertEqual(self.fake.harness_argvs("reviewer"), [])
         self.assertIsNone(self.board.show("OMI-1")["plan_review"])
 
+    def test_review_plan_leaves_out_designs_of_cancelled_tasks(self):
+        # Catches: a cancelled task's design folder copied (or stopping the review when it is gone), and
+        # a cancelled task's design named beside a live task's design.
+        run(self.ports(), self.sq, ["OMI-2"])
+        self.board.call("link", "OMI-3", "design", "docs/design/old/index.html")
+        self.board.call("move", "OMI-3", "--status", "cancelled", "--reason", "no longer needed")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        runs = self.fake.runs("OMI-1")
+        self.assertFalse((runs / "design").exists())
+        self.assertNotIn("The approved design", (runs / "review-request.md").read_text(encoding="utf-8"))
+        self.board.call("link", "OMI-2", "design", "docs/design/shop/index.html")
+        shop = self.sq.root / "docs" / "design" / "shop"
+        shop.mkdir(parents=True)
+        (shop / "index.html").write_text("index\n", encoding="utf-8")
+        self.fake.reviewer = self.fake.reviewer_writes("No findings.")
+        self.assertIsNone(review_plan(wiring.pipeline_ports(self.sq, self.board), self.sq, "docs/plans/p.md"))
+        self.assertFalse((runs / "design" / "old").exists())
+        self.assertEqual((runs / "design" / "shop" / "index.html").read_text(encoding="utf-8"), "index\n")
+        request = (runs / "review-request.md").read_text(encoding="utf-8")
+        self.assertIn("The approved design: /runs/OMI-1/design/shop/. Compare the change with it.", request)
+        self.assertNotIn("/design/old/", request)
+
     def test_review_plan_nit_only_does_not_stop(self):
         # Catches: review-plan stopping at findings for a nit-only review instead of recording and clearing.
         run(self.ports(), self.sq, ["OMI-2"])
