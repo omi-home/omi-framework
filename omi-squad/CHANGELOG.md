@@ -1,3 +1,17 @@
+## 0.32.0 (2027-01-01)
+
+### Features
+
+- name the file of a repeated risk
+- ask for missing proofs before the review
+- check the acceptance criteria in a plan review
+
+### Fixes
+
+- keep a half-fixed finding open and ask for proofs without a ruling
+- read a fixed finding as closed and clear the open nits
+- start the test workers on Windows
+
 ## 0.31.0 (2027-01-01)
 
 ### Features

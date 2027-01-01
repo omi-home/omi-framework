@@ -1,3 +1,14 @@
+## 0.31.0 (2027-01-01)
+
+### Features
+
+- follow a command module to the tests of its registrar
+
+### Fixes
+
+- keep a half-fixed finding open and ask for proofs without a ruling
+- start the test workers on Windows
+
 ## 0.30.0 (2027-01-01)
 
 ### Features
