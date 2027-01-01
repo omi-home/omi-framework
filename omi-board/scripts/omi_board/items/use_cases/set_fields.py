@@ -71,11 +71,12 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         p.items.log_event(item["id"], actor, name, old_show, new_show)
     if changes:
         p.items.update_item(item["id"], changes)
-        if "status" in changes or "parent_item_id" in changes:
-            close_parent.sync_parent(p, item["id"])
-        if changes.get("status") == "todo" and item["status"] == "cancelled" and is_group(
-                item["kind"], p.items.child_statuses(item["id"])):
+        reopened = (changes.get("status") == "todo" and item["status"] == "cancelled"
+                    and is_group(item["kind"], p.items.child_statuses(item["id"])))
+        if reopened:
             close_parent.sync_feature(p, item["id"])
+        elif "status" in changes or "parent_item_id" in changes:
+            close_parent.sync_parent(p, item["id"])
         if "parent_item_id" in changes and item["parent_item_id"] is not None:
             close_parent.sync_feature(p, item["parent_item_id"])
     if changes.get("status") == "cancelled":

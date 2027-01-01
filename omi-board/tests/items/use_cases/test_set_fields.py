@@ -135,7 +135,8 @@ def test_a_groups_status_cannot_be_set(board):
 
 def test_a_cancelled_group_can_be_opened_again(board):
     conn, p = board
-    group = _add(board, "bug", "B")
+    feature = _add(board, "feature", "F")
+    group = _add(board, "bug", "B", parent=feature)
     a = _add(board, "task", "A", parent=group)
     b = _add(board, "task", "C", parent=group)
     with transaction(conn):
@@ -145,6 +146,9 @@ def test_a_cancelled_group_can_be_opened_again(board):
     assert get_item(p, group)["status"] == "in_progress"
     with transaction(conn):
         set_fields(p, b, "main", status="cancelled", reason="dropped")
+        conn.execute("UPDATE items SET plan_path='docs/plans/p.md', status='done', plan_review='clean',"
+                     " plan_review_findings=0 WHERE key=?", (feature,))
         set_fields(p, group, "main", status="cancelled", reason="dropped")
         set_fields(p, group, "main", status="todo")
     assert get_item(p, group)["status"] == "done"
+    assert (get_item(p, feature)["status"], get_item(p, feature)["plan_review"]) == ("done", "clean")
