@@ -46,6 +46,18 @@ def new_findings(text: str, previous: str = "") -> list[tuple[str, str]]:
     return found_lines
 
 
+def repeated_files(text: str, previous: str = "") -> list[str]:
+    """Sorted files with a bug or risk among `new_findings(text, previous)` that also have one among
+    `new_findings(previous)`. A finding line without a file counts for none."""
+    def files(lines: list[tuple[str, str]]) -> set[str]:
+        found = set()
+        for severity, line in lines:
+            if severity in ("bug", "risk") and (m := FINDING.match(line)) and m.group(1):
+                found.add(m.group(1))
+        return found
+    return sorted(files(new_findings(text, previous)) & files(new_findings(previous)))
+
+
 def has_findings(text: str, previous: str = "") -> bool:
     """A finding line, except one inside the "Previous findings" section (its heading to the next `#` heading)
     whose file and start line match a finding of the previous review, or that is closed."""

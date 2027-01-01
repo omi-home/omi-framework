@@ -28,9 +28,12 @@ class FakeGit:
 
 class ProofInRequest(unittest.TestCase):
     def _requests(self, report, state=None, files=(), constraints=None, review_text="No findings.",
-                  expected_stop=None, merge_base="g1"):
+                  expected_stop=None, merge_base="g1", previous_review=None):
         """The run folder after a review of OMI-2 whose engineer wrote `report` (None: no report.md)."""
-        runs = FakeFiles(runs={"OMI-2": {} if report is None else {"report.md": report}})
+        initial = {} if report is None else {"report.md": report}
+        if previous_review is not None:
+            initial["review.md"] = previous_review
+        runs = FakeFiles(runs={"OMI-2": initial})
         item = {"key": "OMI-2", "repo": "sandbox/api", "title": "Orders list", "risk": "medium", "stage": "gate",
                 "files": [{"path": p} for p in files], "parent": None}
         git = FakeGit(merge_base)
@@ -39,6 +42,7 @@ class ProofInRequest(unittest.TestCase):
             runs=runs, agents=ReviewAgents(runs, review_text)), git=git)
         self.git = git
         stop = review(p, SimpleNamespace(root=Path("/w"), base_branch="develop", constraints=constraints), "OMI-2")
+        self.stop = stop
         if expected_stop is None:
             self.assertIsNone(stop)
         else:
@@ -168,6 +172,31 @@ class ProofInRequest(unittest.TestCase):
                                                 "reviewed_sha": "g1"}, merge_base="")
         self.assertIn("Diff to review: `git range-diff origin/develop g1 HEAD` (the branch was rebased since your "
                       "last review:", runs.read("OMI-2", "review-request.md"))
+
+    def test_findings_stop_names_files_of_a_repeated_risk(self):
+        # Catches: a second review's stop not naming the files where a risk or bug repeats.
+        state = {"reviewer_session": "r-1", "reviewer_session_harness": "claudecode", "reviewed_sha": "g1"}
+        cases = [
+            ("a risk in a.py in both reviews",
+             "a.py:L1: risk: old\n", "a.py:L2: risk: new\n",
+             "runs/OMI-2/review.md; risks again in a.py: ask first whether the mechanism can go"),
+            ("a bug in a.py and b.py in both",
+             "a.py:L1: bug: old\nb.py:L1: bug: old\n",
+             "b.py:L2: bug: new\na.py:L2: bug: new\n",
+             "runs/OMI-2/review.md; risks again in a.py, b.py: ask first whether the mechanism can go"),
+            ("a risk in a.py, then one in b.py",
+             "a.py:L1: risk: old\n", "b.py:L2: risk: new\n", "runs/OMI-2/review.md"),
+            ("a nit in a.py, then a risk in a.py",
+             "a.py:L1: nit: old\n", "a.py:L2: risk: new\n", "runs/OMI-2/review.md"),
+            ("a first review",
+             None, "a.py:L2: risk: new\n", "runs/OMI-2/review.md"),
+        ]
+        for name, previous, review_text, detail in cases:
+            with self.subTest(name):
+                self._requests("Status: DONE\n", state if previous else None,
+                               review_text=review_text, previous_review=previous,
+                               expected_stop=("OMI-2", "findings"))
+                self.assertEqual(self.stop.detail, detail)
 
     def test_request_asks_for_fixed_or_open_lines_in_previous_findings(self):
         # Catches: a re-review restating closed findings in a form the parser reads as new findings (OMI-660).

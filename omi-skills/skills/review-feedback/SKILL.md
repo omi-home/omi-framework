@@ -47,6 +47,8 @@ Clarify everything unclear first. Then blocking issues (breakage, security), the
 fixes (typos, imports), then complex ones (refactoring, logic). Test each fix on its own;
 finish with the whole suite and read the output.
 
+**Two rounds in a row with risks in the same mechanism:** before another fix, ask whether the mechanism can be removed or made simpler. A third patch on it is the most expensive answer.
+
 ## Push back
 
 When a suggestion breaks existing behaviour, lacks context, adds an unused feature, is wrong

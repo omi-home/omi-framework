@@ -2,7 +2,8 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import FINDING, _closed, _numbered, _slug, has_findings, new_findings, unread_verdict
+from omi_squad.pipeline.domain.findings import (FINDING, _closed, _numbered, _slug, has_findings, new_findings,
+                                                 repeated_files, unread_verdict)
 
 
 class FindingLine(unittest.TestCase):
@@ -153,6 +154,27 @@ class NewFindings(unittest.TestCase):
                      "## Previous findings\n\na.go:L3: bug: x (fixed)\n",
                      "## Previous findings\n\nb.go:L9: risk: new\n"):
             self.assertEqual(bool(new_findings(text, old)), has_findings(text, old), text)
+
+
+class RepeatedFiles(unittest.TestCase):
+    def test_a_risk_in_a_file_in_both_reviews(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n", "a.py:L1: risk: old\n"), ["a.py"])
+
+    def test_bugs_in_two_files_are_sorted(self):
+        self.assertEqual(repeated_files("b.py:L2: bug: new\na.py:L2: bug: new\n",
+                                        "a.py:L1: bug: old\nb.py:L1: bug: old\n"), ["a.py", "b.py"])
+
+    def test_a_risk_in_another_file_is_not_repeated(self):
+        self.assertEqual(repeated_files("b.py:L2: risk: new\n", "a.py:L1: risk: old\n"), [])
+
+    def test_a_nit_then_a_risk_is_not_repeated(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n", "a.py:L1: nit: old\n"), [])
+
+    def test_a_first_review_has_none(self):
+        self.assertEqual(repeated_files("a.py:L2: risk: new\n"), [])
+
+    def test_a_line_without_a_file_counts_for_none(self):
+        self.assertEqual(repeated_files("L2: risk: new\n", "L1: risk: old\n"), [])
 
 
 class FindingBoardParity(unittest.TestCase):

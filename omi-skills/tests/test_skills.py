@@ -281,6 +281,13 @@ class SkillLint(unittest.TestCase):
         self.assertIn("Architecture", text)
         self.assertIn("never nit", text)
 
+    def test_review_feedback_asks_about_a_repeated_mechanism(self):
+        # Catches: the review-feedback skill not asking to reconsider a mechanism a second round of risks names.
+        text = (SKILLS / "review-feedback/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Two rounds in a row with risks in the same mechanism:** before another fix, ask whether "
+                      "the mechanism can be removed or made simpler. A third patch on it is the most expensive "
+                      "answer.", text)
+
     def test_plan_self_review_checks_criteria_for_every_variant(self):
         # Catches: a plan whose acceptance criterion has a task for only one harness, stack, system or role.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
