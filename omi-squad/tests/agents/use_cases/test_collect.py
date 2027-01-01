@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 import helpers  # noqa: F401
 from fake_ports import FakeBoard, FakeFeedback, FakeFiles, FakeState, FakeWarnings, fake_ports
-from omi_squad.agents.use_cases.collect import collect, forward_usage_of_finished
+from omi_squad.agents.use_cases.collect import collect, forward_usage_of_finished, record_runs
 from omi_squad.shared.domain.squad import Squad
 
 
@@ -30,6 +30,35 @@ class CollectFakes(unittest.TestCase):
         ports = fake_ports(board=self.board, state=FakeState(), files=self.files)
         outcome = collect(ports, "OMI-2")
         self.assertEqual(outcome.kind, "infra")
+
+    def _killed_run(self):
+        meta = {"profile": "engineer", "harness": "claudecode", "model": "sonnet", "effort": "medium",
+                "account": "A", "slot": "engineer", "role": "engineer", "run_id": 1}
+        self.files.write("OMI-2", "run-1.json", json.dumps({"meta": meta, "stdout": ""}))
+
+    def test_record_runs_ends_a_killed_run_and_moves_nothing(self):
+        self._killed_run()
+        state = FakeState()
+        record_runs(fake_ports(board=self.board, state=state, files=self.files), "OMI-2")
+        rows = [c[2] for c in self.board.calls if c[0] == "agent_run"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["outcome"], "error")
+        self.assertEqual(state.load("OMI-2")["recorded"], ["run-1.json"])
+        self.assertEqual([c for c in self.board.calls if c[0] == "move_status"], [])
+
+    def test_record_runs_once(self):
+        self._killed_run()
+        state = FakeState()
+        ports = fake_ports(board=self.board, state=state, files=self.files)
+        record_runs(ports, "OMI-2")
+        record_runs(ports, "OMI-2")
+        self.assertEqual(len([c for c in self.board.calls if c[0] == "agent_run"]), 1)
+
+    def test_record_runs_without_a_run_file(self):
+        state = FakeState()
+        record_runs(fake_ports(board=self.board, state=state, files=self.files), "OMI-2")
+        self.assertEqual(self.board.calls, [])
+        self.assertEqual(state.load("OMI-2")["recorded"], [])
 
     def test_collect_records_once_and_reads_report(self):
         self._run_file()

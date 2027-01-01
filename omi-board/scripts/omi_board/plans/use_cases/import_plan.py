@@ -34,7 +34,8 @@ def _upsert(p: Ports, prefix, plan_rel, number, kind, title, body, risk, level, 
     if repo is not None and not (fill_repo and row and row["repo"]):   # fill_repo: keep a repo the item has
         fields["repo"] = repo
     if row is None:
-        key = p.items.add_item(prefix, kind, title, body=body, risk=risk, level=level, repo=repo,
+        item_repo = None if fill_repo and group_of(number) is not None else repo
+        key = p.items.add_item(prefix, kind, title, body=body, risk=risk, level=level, repo=item_repo,
                                parent=fields.get("parent"), actor=actor)
         item_id = p.items.get_item(key)["id"]
         p.plans.mark_plan_task(item_id, plan_rel, number)

@@ -22,7 +22,12 @@ const refreshLabel = (v) => (v === 0 ? "Off" : v === 60 ? "1 h" : `${v} min`);
 
 // Help text of a Squad row; it follows the current value.
 export function squadHelp(key, s) {
-  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit." : `Skip a subscription once its 5h or weekly use passes ${s.quota_threshold}%. 100 = off.`;
+  if (key === "quota_threshold") return s.quota_threshold >= 100 ? "Off: subscriptions are used up to their limit."
+    : s.quota_stop === "on" ? `Give a subscription no new run once its 5h or weekly use passes ${s.quota_threshold}%. 100 = off.`
+    : `Use a subscription last once its 5h or weekly use passes ${s.quota_threshold}%. 100 = off.`;
+  if (key === "quota_stop") return s.quota_stop === "on"
+    ? "At the threshold a subscription rests until its window resets. Running agents go on."
+    : "At the threshold a subscription still runs when no other account can.";
   if (key === "quota_refresh_minutes") return s.quota_refresh_minutes ? `Read each subscription's quota every ${s.quota_refresh_minutes} min while idle (~8 input tokens a read).` : "Off: quota updates only from runs and the ⟳ button.";
   if (key === "account_pick") return pickMode(s).hint;
   return "";
@@ -100,7 +105,7 @@ export function accountsPanel(now, ctx) {
   const soon = ctx.data.subscriptions.filter((s) => !s.supported).map((s) => `<span>${esc(s.label)}<i>${esc(s.harness)}</i></span>`).join("");
   return accountsByProvider(ctx.data.accounts, ctx.data.subscriptions, ctx.data.harnesses).map((g) => providerSection(g, subs, now, ctx)).join("")
     + `<section class="box"><header><h2 class="soonh">Coming later</h2><span class="sub">not supported yet</span></header><div class="soon">${soon}</div></section>`
-    + `<p class="note">${ICON.info}<span>Unpinned runs skip subscriptions above the quota threshold; when every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
+    + `<p class="note">${ICON.info}<span>When every subscription is resting the squad stops with <span class="mono">quota</span>. Turn a connection off with its <b>Use</b> switch to keep the squad away from it.</span></p>`;
 }
 
 export function providersPanel(ctx) {
@@ -148,6 +153,7 @@ export function squadPanel(s, ctx) {
   const quota = `<section class="sq-panel" aria-label="Quota and accounts">${head(ICON.gauge, "var(--st-progress)", "Quota &amp; accounts", "which account a run takes")}
     ${srow("Account pick", squadHelp("account_pick", s), `<div class="seg" role="group" aria-label="Account pick">${PICK_MODES.map((m) => `<button data-pick="${m[0]}" aria-pressed="${m[0] === pickMode(s).value}">${m[1]}</button>`).join("")}</div>`, "h-account_pick")}
     ${srow("Quota threshold", squadHelp("quota_threshold", s), thresholdSlider(s.quota_threshold), "h-quota_threshold")}
+    ${srow("Stop at the threshold", squadHelp("quota_stop", s), `<div class="seg" role="group" aria-label="Stop at the threshold"><button data-stop="off" aria-pressed="${s.quota_stop !== "on"}">Off</button><button data-stop="on" aria-pressed="${s.quota_stop === "on"}">On</button></div>`, "h-quota_stop")}
     ${srow("Quota refresh", squadHelp("quota_refresh_minutes", s), refreshSeg(s.quota_refresh_minutes), "h-quota_refresh_minutes")}</section>`;
   const glance = `<section class="sq-panel" aria-label="At a glance"><header><div><h2>At a glance</h2></div></header><div class="summary">
     <div><div class="k">Engineers at once</div><div class="v">${esc(s.max_parallel)}</div></div>
@@ -186,7 +192,7 @@ function profileCard(p, same, accounts, off, ctx, nowMs) {
     <div class="acts">${move}<button class="icon-btn" aria-label="Edit ${n}" data-ep="${n}">${ICON.edit}</button><button class="icon-btn del" aria-label="Delete ${n}" data-del="profile" data-name="${n}">${ICON.del}</button></div></div>${chipRow(chips)}
     <div class="foot">${hours}<span class="sp">Use <label class="sw" title="${p.enabled === false ? "Off: the squad never picks it" : "On: the squad may pick it"}"><input type="checkbox" role="switch" aria-label="Use ${n}" data-pen="${n}" ${p.enabled === false ? "" : "checked"}><span class="k"></span></label></span></div></article>`;
 }
-export function profilesBoard(data, ctx, nowMs = Date.now()) {
+export function profilesBoard(data, ctx, nowMs) {
   const groups = groupProfiles(data.profiles, data.accounts);
   return `<div class="levels">${profileColumns(data.profiles, data.accounts).map(({ level, on, off }) => {
     const group = groups.find((g) => g.level === level), warn = groupWarning(group);

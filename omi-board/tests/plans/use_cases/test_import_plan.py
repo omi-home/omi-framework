@@ -373,9 +373,9 @@ def _sub_task_plan(sections):
     return "\n".join(lines)
 
 
-def _import_sections(conn, root, plan, sections):
+def _import_sections(conn, root, plan, sections, repo=None):
     plan.write_text(_sub_task_plan(sections), encoding="utf-8")
-    return _import(conn, root, plan)
+    return _import(conn, root, plan, repo=repo)
 
 
 GROUP = _section(5, "Five", files=[("Modify", "g.py")])
@@ -543,6 +543,34 @@ def test_sub_tasks(tmp_path, subtests):
             assert item_dict(p, get_item(p, group))["sub_tasks"] == out["created"]
             locked = [r[0] for r in conn.execute("SELECT path FROM file_locks WHERE item_id=?", (row["id"],))]
             assert locked == ["g.py"]
+        finally:
+            conn.close()
+
+    with subtests.test("a new sub-task takes the repo its group has now"):
+        conn, root, plan = _sub_task_board(tmp_path, "group-repo")
+        try:
+            p = items_ports(conn)
+            _import_sections(conn, root, plan, [GROUP])
+            group = _keys(conn)[5]
+            with transaction(conn):
+                set_fields(p, group, "main", repo="sandbox/web")
+            _import_sections(conn, root, plan, [GROUP, ONE])
+            assert get_item(p, _keys(conn)["5.1"])["repo_path"] == "sandbox/web"
+        finally:
+            conn.close()
+
+    with subtests.test("an import with --repo sets the group and its new sub-task"):
+        conn, root, plan = _sub_task_board(tmp_path, "group-repo-explicit")
+        try:
+            p = items_ports(conn)
+            _import_sections(conn, root, plan, [GROUP])
+            group = _keys(conn)[5]
+            with transaction(conn):
+                set_fields(p, group, "main", repo="sandbox/web")
+            _import_sections(conn, root, plan, [GROUP, ONE], repo="sandbox/api")
+            by = _keys(conn)
+            assert get_item(p, by[5])["repo_path"] == "sandbox/api"
+            assert get_item(p, by["5.1"])["repo_path"] == "sandbox/api"
         finally:
             conn.close()
 

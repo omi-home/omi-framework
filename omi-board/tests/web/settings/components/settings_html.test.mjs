@@ -72,6 +72,40 @@ test("squadHelp follows the value", () => {
   for (const m of PICK_MODES) assert.equal(squadHelp("account_pick", { account_pick: m[0] }), m[2]);
 });
 
+test("squadHelp says what the threshold does", () => {
+  // Catches: help text that does not say what happens at the threshold for each quota_stop value.
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 100, quota_stop: "on" }),
+    "Off: subscriptions are used up to their limit.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70, quota_stop: "off" }),
+    "Use a subscription last once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70 }),
+    "Use a subscription last once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_threshold", { quota_threshold: 70, quota_stop: "on" }),
+    "Give a subscription no new run once its 5h or weekly use passes 70%. 100 = off.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70, quota_stop: "off" }),
+    "At the threshold a subscription still runs when no other account can.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70 }),
+    "At the threshold a subscription still runs when no other account can.");
+  assert.equal(squadHelp("quota_stop", { quota_threshold: 70, quota_stop: "on" }),
+    "At the threshold a subscription rests until its window resets. Running agents go on.");
+});
+
+test("squadPanel shows the stop switch", () => {
+  // Catches: no stop row below the threshold, or aria-pressed not following the stored quota_stop.
+  const html = squadPanel({ quota_threshold: 70, quota_stop: "on" }, ctx);
+  const quota = html.slice(html.indexOf('aria-label="Quota and accounts"'));
+  const row = quota.split('<div class="row">').find((r) => r.includes("<b>Stop at the threshold</b>"));
+  assert.ok(row, "row in the Quota and accounts section");
+  assert.ok(quota.indexOf("<b>Quota threshold</b>") < quota.indexOf("<b>Stop at the threshold</b>"));
+  assert.match(row, /aria-label="Stop at the threshold"/);
+  assert.match(row, /data-stop="off" aria-pressed="false">Off<\/button>/);
+  assert.match(row, /data-stop="on" aria-pressed="true">On<\/button>/);
+  assert.match(row, /id="h-quota_stop"/);
+  const off = squadPanel({ quota_threshold: 70, quota_stop: "off" }, ctx);
+  assert.match(off, /data-stop="off" aria-pressed="true">Off<\/button>/);
+  assert.match(off, /data-stop="on" aria-pressed="false">On<\/button>/);
+});
+
 const NOW2 = Date.parse("2026-12-07T10:00:00Z");
 const renderData = {
   accounts: [{ name: "my-consumer", kind: "subscription", provider: "claude-subscription", protocol: null, enabled: true, has_secret: true,
@@ -88,6 +122,13 @@ test("accountsPanel renders one subscription account card", () => {
   assert.match(html, /my-consumer/);
   assert.match(html, /Claude Pro \/ Max/);
   assert.match(html, /data-ea="my-consumer"/);
+});
+
+test("the accounts panel leaves the threshold rule to the Squad tab", () => {
+  // Catches: the Accounts tab claiming unpinned runs skip subscriptions above the threshold.
+  const html = accountsPanel(NOW2, ctx);
+  assert.doesNotMatch(html, /above the quota threshold/);
+  assert.match(html, /When every subscription is resting the squad stops with/);
 });
 
 test("an api account with a suggested source says so in its card note", () => {
@@ -184,9 +225,12 @@ test("the All models row is there only with models, and carries its id", () => {
 const hmOf = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const baseProf = (o = {}) => ({ name: "p1", role: "engineer", level: "medium", position: 1, harness: "claudecode",
   model: "sonnet", effort: "medium", account: null, enabled: true, ...o });
-function cardOf(p, now = Date.now()) {
+function boardOf(p, now = Date.now()) {
   const data = { ...renderData, profiles: [p] };
-  const html = H.profilesBoard(data, { data, flashName: null }, now);
+  return H.profilesBoard(data, { data, flashName: null }, now);
+}
+function cardOf(p, now = Date.now()) {
+  const html = boardOf(p, now);
   return html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
 }
 const chipsOf = (card) => {
@@ -197,9 +241,7 @@ const chipsOf = (card) => {
 test("a profile in its off hours gets a trailing warn chip and its hours in the foot", () => {
   const now = Date.now(), until = new Date(now + 3600e3);
   const p = baseProf({ off_hours: "mon-fri 08:00-11:00,13:00-17:00", off_until: until.toISOString() });
-  const data = { ...renderData, profiles: [p] };
-  const html = H.profilesBoard(data, { data, flashName: null }, now);
-  const card = html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
+  const html = boardOf(p, now), card = cardOf(p, now);
   assert.match(html, /aria-label="medium profiles"/);
   assert.match(card, /<span class="pos">1<\/span>/);
   assert.match(card, /data-pmv="p1" data-d="-1"/);

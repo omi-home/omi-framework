@@ -39,3 +39,10 @@ test("profile dialog fills and saves off hours, and stays open on a server refus
   assert.match(catchPart, /\$\("#p-err"\)\.textContent = e\.message; return;/);
   assert.doesNotMatch(catchPart, /close\(/);
 });
+
+test("the stop switch saves quota_stop and the threshold help follows it", async () => {
+  // Catches: the stop buttons saving nothing, or the threshold help dropping quota_stop while the slider moves.
+  const source = await fs.readFile(new URL("../../../../scripts/omi_board/web/settings/components/settings_page.js", import.meta.url), "utf8");
+  assert.match(source, /b\.dataset\.stop\) await saveSetting\("quota_stop", b\.dataset\.stop\)/);
+  assert.match(source, /squadHelp\("quota_threshold", \{ quota_threshold: Number\(t\.value\), quota_stop: data\.settings\.quota_stop \}\)/);
+});

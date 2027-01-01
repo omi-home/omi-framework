@@ -1,7 +1,7 @@
 from ...shared.domain.errors import BoardError
 from ..ports import Ports
 from . import set_fields
-from .check_parent import check as check_parent
+from .check_parent import check as check_parent, check_repo
 
 
 def _is_self_or_below(item_id, parent_row, p):
@@ -34,6 +34,7 @@ def move_items(p: Ports, keys: list[str], parent: str | None, actor: str) -> tup
         if parent_row is not None:
             try:
                 check_parent(p, item["kind"], parent_row, item)
+                check_repo(key, item["repo_path"], parent_row)
             except BoardError as exc:
                 errors.append(str(exc))
             if _is_self_or_below(item["id"], parent_row, p):

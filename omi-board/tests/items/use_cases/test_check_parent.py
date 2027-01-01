@@ -6,7 +6,7 @@ from helpers import make_root
 
 from omi_board.entry.wiring import items_ports
 from omi_board.items.use_cases.add_item import add_item
-from omi_board.items.use_cases.check_parent import check
+from omi_board.items.use_cases.check_parent import check, check_repo
 from omi_board.items.use_cases.dependencies import add_dependency
 from omi_board.items.use_cases.hand_over import hand_over
 from omi_board.items.use_cases.set_fields import set_fields
@@ -195,6 +195,34 @@ class CheckParent(unittest.TestCase):
             with self.subTest(name):
                 kind, parent_row, item = setup()
                 check(self.p, kind, parent_row, item)
+
+    def test_check_repo(self):
+        feature = self._add("feature", "F", repo="sandbox/api")
+        bug = self._add("bug", "B", repo="sandbox/api")
+        bare = self._add("bug", "B2")
+        allowed = [
+            ("no parent", "sandbox/api", None),
+            ("feature parent", "sandbox/other", self._row(feature)),
+            ("same repo", "sandbox/api", self._row(bug)),
+            ("both none", None, self._row(bare)),
+            ("none and empty", "", self._row(bare)),
+        ]
+        for name, repo, parent_row in allowed:
+            with self.subTest(name):
+                check_repo("the sub-task", repo, parent_row)
+        refused = [
+            ("another repo", "sandbox/other", self._row(bug), "sandbox/other", "OMI-2", "sandbox/api"),
+            ("repo under a group without one", "sandbox/api", self._row(bare), "sandbox/api", "OMI-3", "none"),
+            ("no repo under a group with one", None, self._row(bug), "none", "OMI-2", "sandbox/api"),
+        ]
+        for name, repo, parent_row, shown_repo, parent_key, shown_parent in refused:
+            with self.subTest(name):
+                with self.assertRaises(BoardError) as caught:
+                    check_repo("the sub-task", repo, parent_row)
+                self.assertEqual(str(caught.exception), (
+                    f"the sub-task is in repo {shown_repo}, {parent_key} in {shown_parent}: "
+                    "a sub-task works in the repo of its group; give both the same --repo"
+                ))
 
     def test_a_move_that_closes_a_cycle_is_refused(self):
         def t_depends_on_x_x_depends_on_g():

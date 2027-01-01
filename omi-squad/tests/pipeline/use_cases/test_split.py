@@ -99,6 +99,7 @@ class Split(unittest.TestCase):
                 raise self.design_error
             self.events.append(f"check_design {key}")
         agents = SimpleNamespace(check_design=check_design, rescue=lambda key: self.events.append(f"rescue {key}"),
+                                 record_runs=lambda key: self.events.append(f"record_runs {key}"),
                                  last_run=lambda key, role: self.last)
         ports = pipeline_fake_ports(board=self.board, state=self.state, runs=self.runs, agents=agents,
                                     merge_lock=self.lock, warnings=self.warnings,
@@ -126,6 +127,12 @@ class Split(unittest.TestCase):
             ("sub-task held", lambda: self.lock.held.add("live-OMI-7"), "another command is running OMI-7"),
             ("sub-task at a stage", item("OMI-7", stage="running"), "OMI-7 has already started"),
             ("sub-task not todo", item("OMI-7", status="done", stage=None), "OMI-7 has already started"),
+            ("another repo", item("OMI-7", repo="sandbox/web"),
+             "OMI-7 is in repo sandbox/web, OMI-5 in sandbox/api: a split stays in one repo; "
+             "set the same one with omi_board.py edit OMI-7 --repo sandbox/api"),
+            ("group without a repo", item("OMI-5", repo=None),
+             "OMI-7 is in repo sandbox/api, OMI-5 in none: a split stays in one repo; "
+             "set the same one with omi_board.py edit OMI-7 --repo none"),
             ("design not approved", lambda: setattr(self, "design_error", SquadError("OMI-7: design not approved")),
              "OMI-7: design not approved"),
             ("missing files", lambda: self.hub.changed.extend(["c.py", "d.py"]),
@@ -144,7 +151,7 @@ class Split(unittest.TestCase):
                 self.assertEqual(self.hub.branches, branches)
                 self.assertEqual(self.runs.names("OMI-7", "*"), [])
                 self.assertEqual([e for e in self.events if "diff" not in e and
-                                  e not in ("check_design OMI-7", "rescue OMI-5")], [])
+                                  e not in ("check_design OMI-7", "rescue OMI-5", "record_runs OMI-5")], [])
                 self.assertEqual(self.state.load("OMI-5")["engineer_session"], "s-1")
                 self.assertEqual(self.lock.held, held)   # every lock it took is free again
 
@@ -154,7 +161,7 @@ class Split(unittest.TestCase):
         self.assertEqual(self.split(), {"key": "OMI-5", "to": "OMI-7", "branch": "task/OMI-7",
                                         "file": ".omi/squad/runs/OMI-7/fix-1.md"})
         self.assertEqual(self.events, [
-            "check_design OMI-7", "rescue OMI-5",
+            "check_design OMI-7", "rescue OMI-5", "record_runs OMI-5",
             "git -c core.quotepath=false diff --no-renames --name-only develop...task/OMI-5",
             "git branch task/OMI-7 task/OMI-5", "hand-over OMI-5 OMI-7",
             "remove_group OMI-5", "git branch -D task/OMI-5"])
@@ -225,7 +232,8 @@ class Split(unittest.TestCase):
         self.hub.branches.clear()
         self.last = None
         self.split()
-        self.assertEqual(self.events, ["check_design OMI-7", "rescue OMI-5", "hand-over OMI-5 OMI-7", "remove_group OMI-5"])
+        self.assertEqual(self.events, ["check_design OMI-7", "rescue OMI-5", "record_runs OMI-5",
+                                       "hand-over OMI-5 OMI-7", "remove_group OMI-5"])
         self.assertEqual(self.warnings.lines, [])
         self.assertEqual(self.runs.names("OMI-7", "*"), ["fix-1.md", "state.json"])
         state = self.state.load("OMI-7")

@@ -70,7 +70,8 @@ class _AgentsFiles(RunFiles, RealFiles):
 
 
 class _PlanRuns(RunFiles):
-    """A draft-plan review's run folder, and the workspace design folders it copies into `design/`."""
+    """A plan review's run folder (a draft or a finished plan), and the workspace design folders it copies into
+    `design/`."""
 
     def remove_tree(self, path: str) -> None:
         shutil.rmtree(path, ignore_errors=True)
@@ -135,6 +136,9 @@ class _Agents:
 
     def rescue(self, key: str) -> None:
         agents_rescue.rescue(self._ports(), self.sq, key)
+
+    def record_runs(self, key: str) -> None:
+        agents_collect.record_runs(self._ports(), key)
 
     def check_design(self, key: str) -> None:
         build_packet.check_design(self._ports(), self.sq, self.board.show(key))
@@ -217,7 +221,7 @@ def pipeline_ports(sq: Squad, board: BoardClient) -> PipelinePorts:
     return PipelinePorts(board=board, containers=containers, jobs=ContainerJobs(sq, containers), state=RunState(sq),
                          agents=_Agents(sq, board, signs=signs), repos=_AppRepos(sq), release_suite=_ReleaseSuite(sq, board), git=Git(),
                          plan=_Plan(sq, board), harnesses=_Harnesses(), images=_Images(sq), files=_RunFiles(),
-                         runs=RunFiles(sq), merge_lock=MergeLock(sq, signs=signs), parallel=_Threads(),
+                         runs=_PlanRuns(sq), merge_lock=MergeLock(sq, signs=signs), parallel=_Threads(),
                          warnings=StderrWarnings())
 
 

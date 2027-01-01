@@ -70,6 +70,18 @@ def test_quality_control_docker_setting(board):
     assert show(p, NOW)["settings"]["quality_control_docker"] == "on"
 
 
+def test_quota_stop_setting(board):
+    # Catches: the key refused by the table, or `show` not giving the stored word.
+    conn, p = board
+    assert show(p, NOW)["settings"]["quota_stop"] == "off"
+    with transaction(conn):
+        set_setting(p, "quota_stop", "on", "t")
+    assert show(p, NOW)["settings"]["quota_stop"] == "on"
+    with transaction(conn), pytest.raises(BoardError) as cm:
+        set_setting(p, "quota_stop", "yes", "t")
+    assert str(cm.value) == "quota_stop 'yes' must be on or off"
+
+
 def test_account_pick_setting(board):
     conn, p = board
     assert show(p, NOW)["settings"]["account_pick"] == "priority"

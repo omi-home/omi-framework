@@ -10,7 +10,8 @@ def run_anyway(detail: str, role: str, key: str) -> str:
     for entry in detail.split("; ")[1:]:
         name, sep, why = entry.partition(": ")
         if sep and why.startswith("off hours until "):
+            quoted = f'"{name}"' if " " in name else name
             if role == "engineer":
-                return f"; run it now anyway: run {key} --profile {name}"
-            return f"; to use it now: squad-config profile edit {name} --off-hours none"
+                return f"; run it now anyway: run {key} --profile {quoted}"
+            return f"; to use it now: squad-config profile edit {quoted} --off-hours none"
     return ""

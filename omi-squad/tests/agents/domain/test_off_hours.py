@@ -21,6 +21,14 @@ class RunAnyway(unittest.TestCase):
         self.assertEqual(detail + run_anyway(detail, "reviewer", "OMI-12"),
                          detail + "; to use it now: squad-config profile edit b --off-hours none")
 
+    def test_a_name_with_a_space_is_quoted(self):
+        detail = "no engineer profile of level low can run; go low: off hours until 11:00"
+        self.assertEqual(detail + run_anyway(detail, "engineer", "OMI-12"),
+                         detail + '; run it now anyway: run OMI-12 --profile "go low"')
+        reviewer = "no reviewer profile of level high can run; go low: off hours until Tue 06:00"
+        self.assertEqual(reviewer + run_anyway(reviewer, "reviewer", "OMI-12"),
+                         reviewer + '; to use it now: squad-config profile edit "go low" --off-hours none')
+
     def test_only_resting_or_off_profiles_adds_nothing(self):
         for detail in ("no engineer profile of level low can run; a: off; b: resting until X",
                        "no engineer profile of level low can run; a: off"):

@@ -31,7 +31,8 @@ def _stopped_group(p: Ports, key: str) -> dict:
 
 def split(p: Ports, sq: Squad, key: str) -> dict:
     """Hand the work of `key` over to its first sub-task, ready for `fix`. Every refusal is a SquadError that leaves
-    both items as they were, except that work the hub never got may have been pushed to the item's own branch."""
+    both items as they were, except that work the hub never got may have been pushed to the item's own branch and a
+    killed run may have got its end."""
     to = _stopped_group(p, key)["sub_tasks"][0]
     handles = []
     try:
@@ -55,8 +56,14 @@ def _hand_over(p: Ports, sq: Squad, item: dict, to: str) -> None:
     sub = p.board.show(to)
     if sub["status"] != "todo" or sub["stage"] not in (None, "ready"):
         raise SquadError(f"{to} has already started")
+    if (sub["repo"] or "") != (item["repo"] or ""):
+        raise SquadError(f"{to} is in repo {sub['repo'] or 'none'}, {key} in {item['repo'] or 'none'}: "
+                         "a split stays in one repo; set the same one with "
+                         f"omi_board.py edit {to} --repo {item['repo'] or 'none'}")
     p.agents.check_design(to)   # it goes on through `fix`, which never passes the check of `dispatch`
     p.agents.rescue(key)   # work that never reached the hub is part of the changed files and of the branch
+    p.agents.record_runs(key)   # a run killed with the group gets its end on the group, which paid it
+
     commit, taken = _commit(p, hub, key), _commit(p, hub, to)
     if commit:
         changed = p.git.run(hub, "-c", "core.quotepath=false", "diff", "--no-renames", "--name-only",
