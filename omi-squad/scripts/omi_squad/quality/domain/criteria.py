@@ -90,3 +90,28 @@ def merge_equal(rows: list[dict]) -> list[dict]:
         elif row["feature"] not in same["features"]:
             same["features"].append(row["feature"])
     return kept
+
+
+def with_deleted_rows(criteria: list[dict], rows: list[dict], known: set[str], texts: dict[str, str],
+                      sources: dict[str, str]) -> list[dict]:
+    """Give a deleted feature's row id to the first criterion sharing its source and text. Only `id` changes."""
+    # shortcut: a row gives its id to one criterion at most, and only when its source is in criteria.md; a PASS row
+    # carried over from an older run has no source there, so its id goes to nobody and the other feature stays
+    # `in_review` for main to close by hand; keep the source in the report when that happens for real.
+    result = [dict(crit) for crit in criteria]
+    row_ids = {row["id"] for row in rows}
+    for row in rows:
+        if row["id"].rsplit(".", 1)[0] in known:
+            continue
+        source = sources.get(row["id"])
+        if not source or source == "none":
+            continue
+        text = " ".join((row.get("text") or texts.get(row["id"], "")).split())
+        if not text:
+            continue
+        for crit in result:
+            if crit["id"] not in row_ids and crit["source"] == source and \
+                    " ".join(crit["text"].split()) == text:
+                crit["id"] = row["id"]
+                break
+    return result

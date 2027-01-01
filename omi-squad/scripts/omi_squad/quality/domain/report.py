@@ -101,5 +101,15 @@ def _criterion_texts(text: str) -> dict[str, str]:
     return texts
 
 
+def _criterion_sources(text: str) -> dict[str, str]:
+    """id -> source of a criteria.md body; a line without ` (from <source>)` is left out."""
+    sources = {}
+    for line in text.splitlines():
+        m = re.match(r"^-\s+(\S+):\s+.*\(from (.*)\)\s*$", line.strip())
+        if m:
+            sources[m.group(1)] = m.group(2)
+    return sources
+
+
 def _with_texts(rows: list[dict], texts: dict[str, str]) -> list[dict]:
     return [{**row, "text": texts.get(row["id"], row.get("text", ""))} for row in rows]

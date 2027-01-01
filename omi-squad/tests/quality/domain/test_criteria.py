@@ -5,7 +5,7 @@ from pathlib import Path
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
 from omi_squad.quality.adapters.report_files import write_criteria
-from omi_squad.quality.domain.criteria import criteria_for, merge_equal
+from omi_squad.quality.domain.criteria import criteria_for, merge_equal, with_deleted_rows
 
 
 class CriteriaTests(unittest.TestCase):
@@ -118,6 +118,51 @@ class CriteriaTests(unittest.TestCase):
         path = self.root / "criteria.md"
         write_criteria(path, [{"id": "OMI-9.1", "text": "Works", "source": "spec.md:Acceptance criteria"}])
         self.assertEqual(path.read_text(encoding="utf-8"), "- OMI-9.1: Works (from spec.md:Acceptance criteria)\n")
+
+    def test_a_deleted_features_row_gives_its_id_to_the_same_text(self):
+        # Catches: a deleted feature's PASS row not counting for the other feature that shares its criterion.
+        source = "docs/specs/s.md:Acceptance criteria"
+        criteria = [{"id": "OMI-2.1", "feature": "OMI-2", "text": "It runs", "source": source},
+                    {"id": "OMI-3.1", "feature": "OMI-3", "text": "It runs", "source": source}]
+        rows = [{"id": "OMI-1.1", "text": "", "result": "PASS"}]
+        got = with_deleted_rows(criteria, rows, {"OMI-2", "OMI-3"},
+                                {"OMI-1.1": "It  runs"}, {"OMI-1.1": source})
+        self.assertEqual([(r["id"], r["feature"], r["text"]) for r in got],
+                         [("OMI-1.1", "OMI-2", "It runs"), ("OMI-3.1", "OMI-3", "It runs")])
+        self.assertEqual(criteria[0]["id"], "OMI-2.1")
+
+    def test_a_row_with_no_text_gives_no_id(self):
+        source = "docs/specs/s.md:Acceptance criteria"
+        criteria = [{"id": "OMI-2.1", "feature": "OMI-2", "text": "It runs", "source": source},
+                    {"id": "OMI-2.2", "feature": "OMI-2", "text": "", "source": source}]
+        rows = [{"id": "OMI-1.1", "text": "", "result": "PASS"}]
+        got = with_deleted_rows(criteria, rows, {"OMI-2"}, {}, {"OMI-1.1": source})
+        self.assertEqual([r["id"] for r in got], ["OMI-2.1", "OMI-2.2"])
+
+    def test_the_same_text_of_another_source_gives_no_id(self):
+        source = "docs/specs/s.md:Acceptance criteria"
+        criteria = [{"id": "OMI-2.1", "feature": "OMI-2", "text": "It runs", "source": source}]
+        rows = [{"id": "OMI-1.1", "text": "It runs", "result": "PASS"}]
+        got = with_deleted_rows(criteria, rows, {"OMI-2"}, {},
+                                {"OMI-1.1": "docs/specs/other.md:Acceptance criteria"})
+        self.assertEqual([r["id"] for r in got], ["OMI-2.1"])
+
+    def test_a_fallback_row_gives_no_id(self):
+        criteria = [{"id": "OMI-2.1", "feature": "OMI-2", "text": "no written criteria", "source": "none"}]
+        rows = [{"id": "OMI-1.1", "text": "no written criteria", "result": "PASS"}]
+        self.assertEqual([r["id"] for r in
+                          with_deleted_rows(criteria, rows, {"OMI-2"}, {}, {"OMI-1.1": "none"})], ["OMI-2.1"])
+        self.assertEqual([r["id"] for r in
+                          with_deleted_rows(criteria, rows, {"OMI-2"}, {}, {})], ["OMI-2.1"])
+
+    def test_a_criterion_with_its_own_row_keeps_its_id(self):
+        source = "docs/specs/s.md:Acceptance criteria"
+        criteria = [{"id": "OMI-1.1", "feature": "OMI-1", "text": "It runs", "source": source},
+                    {"id": "OMI-2.1", "feature": "OMI-2", "text": "It runs", "source": source}]
+        rows = [{"id": "OMI-1.1", "text": "It runs", "result": "PASS"},
+                {"id": "OMI-8.1", "text": "It runs", "result": "PASS"}]
+        got = with_deleted_rows(criteria, rows, {"OMI-1", "OMI-2"}, {}, {r["id"]: source for r in rows})
+        self.assertEqual([r["id"] for r in got], ["OMI-1.1", "OMI-8.1"])
 
 
 if __name__ == "__main__":

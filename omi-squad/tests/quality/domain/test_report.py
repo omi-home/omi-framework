@@ -2,7 +2,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts the plugin scripts on sys.path)
-from omi_squad.quality.domain.report import _render_report, parse_report, partial_line, stand_in
+from omi_squad.quality.domain.report import _criterion_sources, _render_report, parse_report, partial_line, stand_in
 
 
 class ReportRoundTripTests(unittest.TestCase):
@@ -35,6 +35,14 @@ class ReportRoundTripTests(unittest.TestCase):
         row_lines = [line for line in rendered.splitlines() if line.startswith("| OMI-1.1")]
         self.assertEqual(len(row_lines), 1)
         self.assertEqual(" ".join(rows[0]["text"].split()), "first line second line")
+
+    def test_criterion_sources_uses_the_last_from_and_skips_missing_ones(self):
+        text = ("- OMI-1.1: It runs (from docs/specs/s.md:Acceptance criteria)\n"
+                "- OMI-1.2: wording (from old.md) (from docs/specs/s.md:Success)\n"
+                "- OMI-1.3: no source\n")
+        self.assertEqual(_criterion_sources(text),
+                         {"OMI-1.1": "docs/specs/s.md:Acceptance criteria",
+                          "OMI-1.2": "docs/specs/s.md:Success"})
 
 
 class PartialLine(unittest.TestCase):

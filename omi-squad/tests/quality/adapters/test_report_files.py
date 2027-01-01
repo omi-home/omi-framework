@@ -89,6 +89,18 @@ class ReportFilesTests(unittest.TestCase):
     def test_criterion_texts_empty_when_no_file(self):
         self.assertEqual(self.files.criterion_texts("OMI-9"), {})
 
+    def test_criterion_sources_reads_the_last_source_and_skips_lines_without_one(self):
+        self.files.make_run_folder("OMI-2")
+        (self._folder("OMI-2") / "criteria.md").write_text(
+            "- orders.list: lists (from spec.md:Acceptance criteria)\n"
+            "- orders.detail: wording (from old.md) (from spec.md:Success)\n"
+            "- orders.plain: no source\n", encoding="utf-8")
+        self.assertEqual(self.files.criterion_sources("OMI-2"),
+                         {"orders.list": "spec.md:Acceptance criteria", "orders.detail": "spec.md:Success"})
+
+    def test_criterion_sources_empty_when_no_file(self):
+        self.assertEqual(self.files.criterion_sources("OMI-9"), {})
+
     def test_read_workspace_document(self):
         doc = self.root / "docs" / "spec.md"
         doc.parent.mkdir(parents=True)
