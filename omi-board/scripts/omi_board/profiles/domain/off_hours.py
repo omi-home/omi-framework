@@ -77,7 +77,7 @@ def _parse(text):
     rules = []
     for raw_rule in text.split(";"):
         rule = raw_rule.strip()
-        parts = rule.split(None, 1)
+        parts = rule.lower().split(None, 1)
         if len(parts) != 2 or any("-" not in part for part in parts[1].split(",")):
             raise _Bad(f"'{rule}' is not days and hours")
         days = _days(parts[0])
@@ -94,13 +94,10 @@ def _parse(text):
 
 def normal_off_hours(value: str | None) -> str | None:
     """The checked off hours in their one written form, or None for no off hours."""
-    if value is None:
-        return None
-    text = value.strip().lower()
-    if text in ("", "none"):
+    if value is None or value.strip().lower() in ("", "none"):
         return None
     try:
-        _, written = _parse(text)
+        _, written = _parse(value)
     except _Bad as exc:
         _fail(value, str(exc))
     return written
@@ -130,6 +127,7 @@ def off_until(off_hours: str | None, moment: datetime) -> datetime | None:
         if nxt is None:
             break
         end = nxt
+    # shortcut: the offset of moment is kept, so a clock change inside the off hours shows the end one hour off until it happens; upgrade when that matters
     return moment.replace(second=0, microsecond=0) + timedelta(minutes=end - minute)
 
 

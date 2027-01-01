@@ -41,14 +41,21 @@ class NormalOffHours(unittest.TestCase):
             with self.subTest(value=value):
                 self._assert_why(value, f"'{rule}' is not days and hours")
 
-    def test_unknown_day_is_refused(self):
-        for value in ("foo 08:00-11:00", "mon-foo 08:00-11:00"):
+    def test_refusal_quotes_the_rule_as_given_trimmed(self):
+        for value, rule in (("  Mon-Fri  ", "Mon-Fri"), ("MON-FRI", "MON-FRI")):
             with self.subTest(value=value):
-                self._assert_why(value, "unknown day 'foo'")
+                self._assert_why(value, f"'{rule}' is not days and hours")
+
+    def test_unknown_day_is_refused(self):
+        for value, bad in (("foo 08:00-11:00", "foo"), ("mon-foo 08:00-11:00", "foo"),
+                           ("mon-tue-wed 08:00-09:00", "mon-tue-wed"), ("foo-mon 08:00-09:00", "foo")):
+            with self.subTest(value=value):
+                self._assert_why(value, f"unknown day '{bad}'")
 
     def test_bad_time_names_the_wrong_one(self):
         for value, bad in (("mon 08:00-25:00", "25:00"), ("mon 08:60-11:00", "08:60"),
-                           ("mon 08:00-24:01", "24:01")):
+                           ("mon 08:00-24:01", "24:01"), ("mon 8-11", "8"),
+                           ("mon 08:00-09:00-10:00", "08:00-09:00-10:00")):
             with self.subTest(value=value):
                 self._assert_why(value, f"'{bad}' is not a time")
 
