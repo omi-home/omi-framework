@@ -1,7 +1,7 @@
 """entry/cli/output.py: the moved output helpers keep today's text."""
 import unittest
 
-from omi_board.entry.cli.output import _account_line, _changed, _finding_line, _show_text, _table, _usage_text
+from omi_board.entry.cli.output import _account_line, _changed, _finding_line, _profile_line, _show_text, _table, _usage_text
 
 
 def _item(**fields):
@@ -83,6 +83,17 @@ class Output(unittest.TestCase):
         rows = {line.split()[0]: line for line in text.splitlines()[1:]}
         self.assertIn("ready", rows["OMI-1"])
         self.assertIn("waiting", rows["OMI-2"])
+
+    def test_profile_line_shows_off_hours_before_off(self):
+        # Catches: off hours missing from the line, or printed after the profile's off switch.
+        p = {"name": "p", "role": "engineer", "level": "low", "position": 1, "harness": "claudecode",
+             "model": "sonnet", "effort": "low", "account": "x", "enabled": True, "off_hours": None}
+        base = "p  engineer  low #1  claudecode  sonnet  low  account x"
+        self.assertEqual(_profile_line(p), base)
+        self.assertEqual(_profile_line({**p, "off_hours": "mon-fri 08:00-11:00,13:00-17:00"}),
+                         base + "  off hours mon-fri 08:00-11:00,13:00-17:00")
+        self.assertEqual(_profile_line({**p, "enabled": False, "off_hours": "sat 09:00-10:00"}),
+                         base + "  off hours sat 09:00-10:00  off")
 
 
 if __name__ == "__main__":

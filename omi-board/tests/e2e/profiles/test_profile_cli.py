@@ -128,5 +128,36 @@ class ProfileCli(unittest.TestCase):
         self.assertIn("b  engineer  low #1", out)
 
 
+    def test_profile_off_hours_cli(self):
+        # Catches: --off-hours dropped on add or edit, a bad range accepted, or show --json missing off_until.
+        off = "mon-fri 08:00-11:00,13:00-17:00"
+        run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--enable")
+        code, out, err = run_cli(self.root, "squad-config", "profile", "edit", "engineer", "--off-hours", off)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.strip().endswith("  off hours " + off), out)
+        show = run_cli(self.root, "squad-config", "show")[1]
+        line = next(ln for ln in show.splitlines() if ln.startswith("  engineer  "))
+        self.assertTrue(line.endswith("  off hours " + off), line)
+        code, out, err = run_cli(self.root, "squad-config", "profile", "edit", "engineer", "--off-hours", "none")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("off hours", out)
+        code, out, err = run_cli(self.root, "squad-config", "profile", "edit", "engineer",
+                                 "--off-hours", "mon-fri 11:00-08:00")
+        self.assertEqual(code, 1)
+        self.assertIn("must end after it starts", err)
+        self.assertIn("mon-fri 08:00-11:00,13:00-17:00", err)
+        run_cli(self.root, "squad-config", "profile", "edit", "engineer", "--off-hours", off)
+        edited = run_cli_json(self.root, "squad-config", "profile", "edit", "engineer", "--level", "low")
+        self.assertEqual(edited["off_hours"], off)
+        code, out, err = run_cli(self.root, "squad-config", "profile", "add", "p", "--role", "engineer",
+                                 "--model", "sonnet", "--effort", "low", "--off-hours", "sat 9:00-10:00")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.strip().endswith("  off hours sat 09:00-10:00"), out)
+        shown = run_cli_json(self.root, "squad-config", "show")
+        self.assertIn("off_until", next(p for p in shown["profiles"] if p["name"] == "p"))
+        listed = run_cli_json(self.root, "squad-config", "profile", "list")
+        self.assertTrue(all("off_until" not in p for p in listed))
+
+
 if __name__ == "__main__":
     unittest.main()

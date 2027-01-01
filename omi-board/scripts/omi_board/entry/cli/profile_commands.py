@@ -12,12 +12,13 @@ from .output import _profile_line
 
 def _cmd_sc_profile_add(args, conn, root):
     p = add_profile_case(wiring.profiles_ports(conn), args.name, args.role, args.model, args.effort, args.actor, harness=args.harness,
-                         account=None if args.no_account else _nullable(args.account), level=args.level)
+                         account=None if args.no_account else _nullable(args.account), level=args.level,
+                         off_hours=args.off_hours)
     return p, _profile_line(p)
 
 
 def _cmd_sc_profile_edit(args, conn, root):
-    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename", "level")
+    fields = {k: getattr(args, k) for k in ("role", "model", "effort", "harness", "account", "rename", "level", "off_hours")
               if getattr(args, k) is not None}
     if "account" in fields:
         fields["account"] = _nullable(fields["account"])
@@ -75,6 +76,7 @@ def register(ssub, common):
         pin = pp.add_mutually_exclusive_group()
         pin.add_argument("--account", help="pin an account ('none' unpins)")
         pin.add_argument("--no-account", action="store_true")
+        pp.add_argument("--off-hours", help='local hours in which new work goes to another profile, e.g. "mon-fri 08:00-11:00,13:00-17:00" (\'none\' clears)')
 
     profile_fields(_leaf(psub, common, "add", _cmd_sc_profile_add, "add a profile"), edit=False)
     p = _leaf(psub, common, "edit", _cmd_sc_profile_edit, "change a profile")

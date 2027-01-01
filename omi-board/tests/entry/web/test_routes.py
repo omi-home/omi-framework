@@ -1,7 +1,11 @@
 """omi_board.entry.web.routes: the settings field checks and the route table, called directly."""
+import tempfile
 import unittest
 
+from helpers import make_root
+
 from omi_board.entry.web import routes
+from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
 
 
@@ -33,6 +37,28 @@ class Routes(unittest.TestCase):
                                 ("POST", r"/api/settings/account/([^/]+)/probe"),
                                 ("POST", r"/api/settings/account/([^/]+)/fetch-models")):
             self.assertIn((method, pattern), [(m, p) for m, p, _ in routes._ROUTES], (method, pattern))
+
+
+    def test_profile_off_hours_field_type_and_routes(self):
+        # Catches: off_hours refused as unknown or accepting a non-string/non-null value.
+        with self.assertRaisesRegex(BoardError, "field off_hours must be a string or null"):
+            routes._fields({"off_hours": 5}, {"off_hours"})
+        post = next(h for m, p, h in routes._ROUTES if (m, p) == ("POST", r"/api/settings/profile"))
+        put = next(h for m, p, h in routes._ROUTES if (m, p) == ("PUT", r"/api/settings/profile/([^/]+)"))
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = open_board(make_root(tmp))
+            try:
+                with transaction(conn):
+                    p = post(conn, {"name": "p", "role": "engineer", "model": "sonnet", "effort": "low",
+                                    "off_hours": "mon-fri 08:00-11:00"})
+                self.assertEqual(p["off_hours"], "mon-fri 08:00-11:00")
+                with transaction(conn):
+                    p = put(conn, {"off_hours": None}, "p")
+                self.assertIsNone(p["off_hours"])
+                with self.assertRaisesRegex(BoardError, "field off_hours must be a string or null"):
+                    put(conn, {"off_hours": 5}, "p")
+            finally:
+                conn.close()
 
 
 if __name__ == "__main__":

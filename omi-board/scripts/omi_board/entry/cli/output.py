@@ -81,7 +81,8 @@ def _account_line(a):
 
 def _profile_line(p):
     return (f"{p['name']}  {p['role']}  {p['level']} #{p['position']}  {p['harness']}  {p['model']}  {p['effort']}  "
-            f"account {p['account'] or '-'}" + ("" if p["enabled"] else "  off"))
+            f"account {p['account'] or '-'}" + (f"  off hours {p['off_hours']}" if p.get("off_hours") else "")
+            + ("" if p["enabled"] else "  off"))
 
 
 def _account_out(a):
