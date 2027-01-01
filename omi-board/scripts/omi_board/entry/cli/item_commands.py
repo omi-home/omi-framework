@@ -125,7 +125,7 @@ def _still_in_plan(root, rows):
     warnings = []
     for row in rows:
         plan = row["plan_path"]
-        if row["plan_task_number"] is None or not plan:
+        if not row["plan_task_number"] or not plan:
             continue
         number = join(row["plan_task_number"], row["plan_sub_number"])
         path = root / plan

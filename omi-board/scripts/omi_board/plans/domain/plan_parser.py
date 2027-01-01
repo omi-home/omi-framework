@@ -85,8 +85,7 @@ def _depends(text: str) -> list[int | str]:
         end = parse(end)
         lo, hi = order(start), order(end)
         if (isinstance(start, str) != isinstance(end, str)
-                or (isinstance(start, str) and lo[0] != hi[0])
-                or lo > hi):
+                or (isinstance(start, str) and (lo[0] != hi[0] or lo > hi))):
             raise BoardError(f"Depends: '{m.group(0)}' is no range: name each task")
         first, last = (lo[1], hi[1]) if isinstance(start, str) else (lo[0], hi[0])
         found.update(join(lo[0], n) if isinstance(start, str) else n for n in range(first, last + 1))

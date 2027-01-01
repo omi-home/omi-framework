@@ -1,4 +1,5 @@
 """plans.domain.plan_parser: parse a plan's header, tasks, Files, Depends, Risk, Level and Design."""
+import re
 import unittest
 from pathlib import Path
 
@@ -237,6 +238,8 @@ class RepoAndFilesGuards(unittest.TestCase):
 
 class SubTasks(unittest.TestCase):
     GROUP = ("### Task 5: Group\n\n**Files:**\n- Modify: `common.py`\n"
+             "- Test: `t/common_test.py` (uses common.py)\n"
+             "- Unaffected: `docs/common.md` (documentation only)\n"
              "**Depends:** Task 4 · **Risk:** medium · **Level:** medium\n\n"
              "The common introduction.\n\n"
              "### Task 5.1: First part\n\n**Files:**\n- Modify: `a.py`\n"
@@ -274,13 +277,17 @@ class SubTasks(unittest.TestCase):
             ("Task 5.1, Task 5.3", ["5.1", "5.3"]),
             ("Task 5.1-5.3", ["5.1", "5.2", "5.3"]),
             ("Task 1-3", [1, 2, 3]),
+            ("Task 3-1", []),
         ]
         for depends, expected in cases:
             with self.subTest(depends=depends):
                 text = f"### Task 6: After\n\n**Depends:** {depends}\n"
                 self.assertEqual(parse_plan(text)["tasks"][0]["depends"], expected)
-        with self.assertRaisesRegex(BoardError, r"Depends: 'Task 4-5\.2' is no range: name each task"):
-            parse_plan("### Task 6: After\n\n**Depends:** Task 4-5.2\n")
+        for refused in ("Task 4-5.2", "Task 5.1-6.2", "Task 5.3-5.1"):
+            with self.subTest(refused=refused):
+                with self.assertRaisesRegex(BoardError,
+                                           rf"^Depends: '{re.escape(refused)}' is no range: name each task$"):
+                    parse_plan(f"### Task 6: After\n\n**Depends:** {refused}\n")
 
     def test_a_sub_task_without_its_group(self):
         with self.assertRaisesRegex(BoardError, r"^Task 5\.1: the plan has no Task 5$"):
