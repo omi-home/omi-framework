@@ -218,9 +218,12 @@ test("the All models row is there only with models, and carries its id", () => {
 const hmOf = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const baseProf = (o = {}) => ({ name: "p1", role: "engineer", level: "medium", position: 1, harness: "claudecode",
   model: "sonnet", effort: "medium", account: null, enabled: true, ...o });
-function cardOf(p, now = Date.now()) {
+function boardOf(p, now = Date.now()) {
   const data = { ...renderData, profiles: [p] };
-  const html = H.profilesBoard(data, { data, flashName: null }, now);
+  return H.profilesBoard(data, { data, flashName: null }, now);
+}
+function cardOf(p, now = Date.now()) {
+  const html = boardOf(p, now);
   return html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
 }
 const chipsOf = (card) => {
@@ -231,9 +234,7 @@ const chipsOf = (card) => {
 test("a profile in its off hours gets a trailing warn chip and its hours in the foot", () => {
   const now = Date.now(), until = new Date(now + 3600e3);
   const p = baseProf({ off_hours: "mon-fri 08:00-11:00,13:00-17:00", off_until: until.toISOString() });
-  const data = { ...renderData, profiles: [p] };
-  const html = H.profilesBoard(data, { data, flashName: null }, now);
-  const card = html.slice(html.indexOf("<article"), html.indexOf("</article>") + 10);
+  const html = boardOf(p, now), card = cardOf(p, now);
   assert.match(html, /aria-label="medium profiles"/);
   assert.match(card, /<span class="pos">1<\/span>/);
   assert.match(card, /data-pmv="p1" data-d="-1"/);
