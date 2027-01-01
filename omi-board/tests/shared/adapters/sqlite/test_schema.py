@@ -1004,6 +1004,42 @@ class Schema(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_migration_22_keeps_every_row_and_id(self):
+        # Catches: the items rebuild for the sub-number losing rows, ids, indexes or foreign keys, or a finding
+        # stored as an integer losing its sub-number.
+        root = make_root(self.tmp)
+        tables = ["items", "item_files", "item_dependencies", "file_locks", "plan_review_findings"]
+        with mock.patch.object(schema, "MIGRATIONS", schema.MIGRATIONS[:21]):
+            conn = open_board(root)
+            _seed_board(conn)
+            conn.execute("INSERT INTO documents(project_id, path, kind, title)"
+                         " VALUES (1, 'docs/plans/shop.md', 'plan', 'Shop')")
+            conn.execute("INSERT INTO document_versions(document_id, number, sha256, content)"
+                         " VALUES (1, 1, 'abc', 'x')")
+            conn.execute("INSERT INTO plan_reviews(document_id, version_id, round, kind)"
+                         " VALUES (1, 1, 1, 'reviewed')")
+            conn.execute("INSERT INTO plan_review_findings(id, plan_review_id, number, severity, line_start,"
+                         " task_number, text) VALUES (7, 1, 1, 'risk', 3, 2, 'x')")
+            columns = _columns(conn, tables)
+            before = _rows(conn, columns)
+            indexes = self._indexes(conn, tables)
+            conn.close()
+        conn = open_board(root)
+        try:
+            self.assertEqual([r[0] for r in conn.execute("SELECT version FROM schema_version")],
+                             list(range(1, len(schema.MIGRATIONS) + 1)))
+            self.assertEqual(_rows(conn, columns), before)
+            self.assertEqual(self._indexes(conn, tables), indexes)
+            self.assertEqual([r[0] for r in conn.execute("SELECT plan_sub_number FROM items ORDER BY id")], [0] * 5)
+            self.assertEqual([r[0] for r in conn.execute("SELECT sub_number FROM plan_review_findings")], [0])
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO items(project_id, number, key, kind, title, plan_path,"
+                             " plan_task_number, plan_sub_number)"
+                             " VALUES (1, 9, 'OMI-9', 'task', 'T', 'docs/plans/shop.md', 2, 0)")
+        finally:
+            conn.close()
+
     def test_older_board_migrates_on_open(self):
         # Catches: an older board being left unmigrated (or refused) instead of migrating as today.
         root = make_root(self.tmp)

@@ -1,5 +1,6 @@
 from omi_board.shared.adapters.sqlite.connection import transaction, update_row
 from omi_board.shared.domain.errors import BoardError
+from omi_board.shared.domain.task_number import join
 
 from ..domain.catalog import TASK_KINDS
 
@@ -212,7 +213,9 @@ class SqliteItems:
             "status": row["status"], "stage": row["stage"], "priority": row["priority"],
             "assignee": row["assignee"], "risk": row["risk"], "level": row["level"],
             "effective_level": effective_level(row["level"], row["risk"]), "estimate": row["estimate"],
-            "repo": row["repo_path"], "plan_task_number": row["plan_task_number"],
+            "repo": row["repo_path"],
+            "plan_task_number": None if row["plan_task_number"] is None
+                                else join(row["plan_task_number"], row["plan_sub_number"]),
             "parent": self.key_of(row["parent_item_id"]), "milestone": self.milestone_name(row["milestone_id"]),
             "labels": [r[0] for r in self.conn.execute("SELECT label FROM item_labels WHERE item_id=? ORDER BY label", (iid,))],
             "files": [{"action": r[0], "path": r[1], **({"run_only": True} if r[2] else {})} for r in self.files_of(iid)],
@@ -231,7 +234,8 @@ class SqliteItems:
         if row["kind"] in TASK_KINDS:
             data["sub_tasks"] = [r[0] for r in self.conn.execute(
                 "SELECT key FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
-                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id) ORDER BY number", (iid,))]
+                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id)"
+                " ORDER BY plan_sub_number=0, plan_sub_number, number", (iid,))]
         if full:
             data["body"] = row["body"]
         return data

@@ -98,6 +98,20 @@ def test_plan_reviews_refuses_round_three(board):
     assert reviews.latest(doc_id) is None
 
 
+def test_a_finding_keeps_5_10(board):
+    conn, reviews, doc_id, (v1, _) = board
+    with transaction(conn):
+        reviews.add(doc_id, v1, 1, "reviewed", None, [
+            _finding(task_number=1),
+            _finding(task_number="5.10"),
+            _finding(task_number=None),
+        ])
+    assert [f["task_number"] for f in reviews.latest(doc_id)["findings"]] == [1, "5.10", None]
+    assert [tuple(r) for r in conn.execute(
+        "SELECT task_number, sub_number FROM plan_review_findings ORDER BY number")] == [
+        (1, 0), (5, 10), (None, 0)]
+
+
 def test_review_and_finding_constraints(board):
     conn, reviews, doc_id, (v1, _) = board
     with transaction(conn):

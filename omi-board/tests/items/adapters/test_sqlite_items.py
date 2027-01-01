@@ -8,6 +8,7 @@ from omi_board.items.adapters.sqlite_items import SqliteItems
 from omi_board.items.use_cases.add_item import add_item
 from omi_board.items.use_cases.delete_items import delete_items
 from omi_board.items.use_cases.set_fields import set_fields
+from omi_board.plans.adapters.sqlite_plans import SqlitePlans
 from omi_board.shared.adapters.sqlite import schema
 from omi_board.shared.adapters.sqlite.connection import open_board, transaction
 from omi_board.shared.domain.errors import BoardError
@@ -226,6 +227,23 @@ def test_sub_tasks_leave_out_a_feedback_report(board):
         conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
                      " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
     assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2"]
+
+
+def test_sub_tasks_in_the_order_of_the_plan(board):
+    conn, repo, p = board
+    plans = SqlitePlans(conn)
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "B", parent="OMI-1")
+        add_item(p, "OMI", "task", "C", parent="OMI-1")
+        plans.mark_plan_task(repo.get_item("OMI-1")["id"], "docs/plans/p.md", 5)
+        plans.mark_plan_task(repo.get_item("OMI-2")["id"], "docs/plans/p.md", "5.2")
+        plans.mark_plan_task(repo.get_item("OMI-3")["id"], "docs/plans/p.md", "5.1")
+    assert repo.item_dict(repo.get_item("OMI-1"))["plan_task_number"] == 5
+    assert repo.item_dict(repo.get_item("OMI-2"))["plan_task_number"] == "5.2"
+    assert repo.item_dict(repo.get_item("OMI-3"))["plan_task_number"] == "5.1"
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-3", "OMI-2", "OMI-4"]
 
 
 def test_waiting_on(board):
