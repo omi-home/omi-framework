@@ -1,8 +1,9 @@
-from ..domain.catalog import CLOSED_STATUSES, EPIC_CHILD_KINDS
+from ..domain.catalog import CLOSED_STATUSES, EPIC_CHILD_KINDS, TASK_KINDS
+from ..domain.groups import half_done, is_group
 from ..domain.parent_status import parent_status
 from ..ports import Ports
 
-_FOLLOW_KINDS = EPIC_CHILD_KINDS + ("epic",)
+_FOLLOW_KINDS = EPIC_CHILD_KINDS + ("epic",) + TASK_KINDS
 
 
 def sync_parent(p: Ports, child_id: int) -> None:
@@ -20,6 +21,9 @@ def sync_feature(p: Ports, parent_id: int) -> None:
         if parent["kind"] not in _FOLLOW_KINDS:
             return
         statuses = p.items.child_statuses(parent["id"])
+        if parent["kind"] in TASK_KINDS and half_done(parent["stage"]):
+            current_id = parent["parent_item_id"]
+            continue
         new = parent_status(parent["kind"], parent["status"], statuses, parent["plan_path"] is not None)
         changes = {}
         if any(s not in CLOSED_STATUSES for s in statuses):
@@ -28,6 +32,8 @@ def sync_feature(p: Ports, parent_id: int) -> None:
         if new != parent["status"]:
             p.items.log_event(parent["id"], "board", "status", parent["status"], new)
             changes["status"] = new
+        if parent["kind"] in TASK_KINDS and is_group(parent["kind"], statuses) and parent["stage"] is not None:
+            changes["stage"] = None
         if changes:
             p.items.update_item(parent["id"], changes)
         current_id = parent["parent_item_id"]

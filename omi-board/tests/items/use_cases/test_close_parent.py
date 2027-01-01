@@ -151,11 +151,41 @@ def test_task_of_a_change_under_a_feature_in_an_epic_starts_all_ancestors(board)
         "in_progress", "in_progress", "in_progress")
 
 
-def test_task_under_a_blocked_task_keeps_the_task_blocked(board):
+def test_a_blocked_task_without_work_follows_its_sub_task(board):
     t = _add(board, "task", "T")
     _set(board, t, status="blocked")
     _add(board, "task", "S", parent=t)
-    assert _status(board, t) == "blocked"
+    assert (_status(board, t), get_item(board[1], t)["stage"]) == ("todo", None)
+
+
+def test_a_bug_is_done_with_its_last_sub_task(board):
+    f = _add(board, "feature", "F")
+    bug = _add(board, "bug", "B", parent=f)
+    a = _add(board, "task", "A", parent=bug)
+    b = _add(board, "task", "C", parent=bug)
+    _set(board, a, status="done")
+    assert (_status(board, bug), _status(board, f)) == ("in_progress", "in_progress")
+    _set(board, b, status="done")
+    assert (_status(board, bug), _status(board, f)) == ("done", "done")
+
+
+def test_a_half_done_group_keeps_its_status_and_stage(board):
+    f = _add(board, "feature", "F")
+    g = _add(board, "task", "G", parent=f)
+    _set(board, g, stage="waiting")
+    a = _add(board, "task", "A", parent=g)
+    assert (_status(board, g), get_item(board[1], g)["stage"]) == ("todo", "waiting")
+    _set(board, a, status="done")
+    assert (_status(board, g), get_item(board[1], g)["stage"]) == ("todo", "waiting")
+    assert _status(board, f) == "todo"
+
+
+def test_a_ready_item_loses_its_stage_when_it_becomes_a_group(board):
+    g = _add(board, "task", "G")
+    _set(board, g, stage="ready")
+    assert get_item(board[1], g)["stage"] == "ready"
+    _add(board, "task", "A", parent=g)
+    assert get_item(board[1], g)["stage"] is None
 
 
 def test_task_start_under_two_features_parented_to_each_other(board):

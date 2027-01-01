@@ -1,4 +1,5 @@
 from ..domain.catalog import EPIC_CHILD_KINDS, _FIELDS, _NOT_NULL, STAGE_STATUS, STAGES, STATUSES, check_value
+from ..domain.groups import is_group
 from . import close_parent
 from .check_parent import check as check_parent
 from ..ports import Ports
@@ -35,6 +36,11 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         if deps:
             raise BoardError(f"{key}: cannot cancel, {', '.join(deps)} depend on it; remove the dependency in the plan first")
         fields.setdefault("stage", None)
+    if not cancelling and ("status" in fields or "stage" in fields):
+        group = is_group(item["kind"], p.items.child_statuses(item["id"]))
+        reopening = "stage" not in fields and fields.get("status") == "todo" and item["status"] == "cancelled"
+        if group and not reopening:
+            raise BoardError(f"{key} has sub-tasks: its status follows them")
     changes = {}
     shown = []
     for name, value in fields.items():
@@ -67,6 +73,9 @@ def set_fields(p: Ports, key, actor, reason=None, **fields):
         p.items.update_item(item["id"], changes)
         if "status" in changes or "parent_item_id" in changes:
             close_parent.sync_parent(p, item["id"])
+        if changes.get("status") == "todo" and item["status"] == "cancelled" and is_group(
+                item["kind"], p.items.child_statuses(item["id"])):
+            close_parent.sync_feature(p, item["id"])
         if "parent_item_id" in changes and item["parent_item_id"] is not None:
             close_parent.sync_feature(p, item["parent_item_id"])
     if changes.get("status") == "cancelled":

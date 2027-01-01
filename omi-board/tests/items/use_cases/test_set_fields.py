@@ -121,3 +121,30 @@ def test_set_fields_allows_in_qc_on_a_feature(board):
     with transaction(conn):
         assert set_fields(p, "OMI-1", "main", status="in_qc") == ["status"]
     assert get_item(p, "OMI-1")["status"] == "in_qc"
+
+
+def test_a_groups_status_cannot_be_set(board):
+    conn, p = board
+    group = _add(board, "task", "G")
+    _add(board, "task", "S", parent=group)
+    for fields in ({"status": "done"}, {"status": "in_progress"}, {"stage": "ready"}):
+        with transaction(conn), pytest.raises(BoardError) as exc:
+            set_fields(p, group, "main", **fields)
+        assert str(exc.value) == f"{group} has sub-tasks: its status follows them"
+
+
+def test_a_cancelled_group_can_be_opened_again(board):
+    conn, p = board
+    group = _add(board, "bug", "B")
+    a = _add(board, "task", "A", parent=group)
+    b = _add(board, "task", "C", parent=group)
+    with transaction(conn):
+        set_fields(p, group, "main", status="cancelled", reason="dropped")
+        set_fields(p, a, "main", status="done")
+        set_fields(p, group, "main", status="todo")
+    assert get_item(p, group)["status"] == "in_progress"
+    with transaction(conn):
+        set_fields(p, b, "main", status="cancelled", reason="dropped")
+        set_fields(p, group, "main", status="cancelled", reason="dropped")
+        set_fields(p, group, "main", status="todo")
+    assert get_item(p, group)["status"] == "done"

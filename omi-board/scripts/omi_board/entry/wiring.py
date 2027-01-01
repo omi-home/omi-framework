@@ -29,6 +29,7 @@ from ..findings.use_cases.list_findings import list_findings as list_findings_ca
 from ..items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from ..items.adapters.sqlite_items import SqliteItems
 from ..items.adapters.template_files import TemplateFiles
+from ..items.domain.catalog import TASK_KINDS
 from ..items.ports import Ports
 from ..items.use_cases import add_item, close_parent, dependencies, labels, links, set_fields, set_files
 from ..items.use_cases.history import history as history_case
@@ -182,7 +183,8 @@ class _PlansItems:
 
 class _AdoptItems(SqliteItems):
     def sync_feature(self, parent_id):
-        only = parent_id if not self.child_statuses(parent_id) else None
+        row = self.get_item(self.key_of(parent_id))
+        only = parent_id if row["kind"] not in TASK_KINDS and not self.child_statuses(parent_id) else None
         closed = SimpleNamespace(
             get_item=self.get_item, key_of=self.key_of,
             child_statuses=lambda pid: ["done"] if pid == only else self.child_statuses(pid),

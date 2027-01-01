@@ -160,8 +160,8 @@ class CheckParent(unittest.TestCase):
 
         def done_group():
             parent = self._task_parent()
-            self._add("task", "S", parent=parent)
-            self._set(parent, status="done")
+            child = self._add("task", "S", parent=parent)
+            self._set(child, status="done")
             return ("task", self._row(parent), None)
 
         def started_group():

@@ -139,9 +139,12 @@ def test_readiness_rows_in_two_queries_and_without_moved_items(board):
         conn.set_trace_callback(None)
     assert len(statements) == 2
     assert rows == [
-        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "parent": None, "depends_on": []},
-        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "parent": None, "depends_on": []},
-        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "parent": None, "depends_on": ["OMI-3"]},
+        {"key": "OMI-1", "number": 1, "kind": "feature", "status": "todo", "stage": None,
+         "parent": None, "depends_on": []},
+        {"key": "OMI-3", "number": 3, "kind": "task", "status": "todo", "stage": None,
+         "parent": None, "depends_on": []},
+        {"key": "OMI-4", "number": 4, "kind": "task", "status": "todo", "stage": None,
+         "parent": None, "depends_on": ["OMI-3"]},
     ]
 
 
@@ -192,3 +195,34 @@ def test_get_item_names_the_date_of_a_deleted_key(board):
     with pytest.raises(BoardError) as exc:
         repo.get_item("OMI-9")
     assert str(exc.value) == "unknown item OMI-9"
+
+
+def test_sub_tasks_leave_out_the_cancelled(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "task", "G")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "B", parent="OMI-1")
+        add_item(p, "OMI", "task", "C", parent="OMI-1")
+        set_fields(p, "OMI-3", "main", status="cancelled", reason="no")
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2", "OMI-4"]
+
+
+def test_a_feature_has_no_sub_tasks_key(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "feature", "F")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+    assert "sub_tasks" not in repo.item_dict(repo.get_item("OMI-1"))
+
+
+def test_sub_tasks_leave_out_a_feedback_report(board):
+    conn, repo, p = board
+    with transaction(conn):
+        add_item(p, "OMI", "bug", "B")
+        add_item(p, "OMI", "task", "A", parent="OMI-1")
+        add_item(p, "OMI", "task", "Moved", parent="OMI-1")
+        moved_id = repo.get_item("OMI-3")["id"]
+        conn.execute("INSERT INTO feedback_reports(project_id, number, key, kind, plugin, title, body,"
+                     " former_item_id) VALUES (1, 1, 'FB-1', 'bug', '', 'Moved', 'body', ?)", (moved_id,))
+    assert repo.item_dict(repo.get_item("OMI-1"))["sub_tasks"] == ["OMI-2"]

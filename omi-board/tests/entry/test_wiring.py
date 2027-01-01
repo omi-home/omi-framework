@@ -10,6 +10,7 @@ from omi_board.documents.adapters.sqlite_documents import SqliteDocuments
 from omi_board.entry.wiring import (coordination_ports, documents_ports, field_feedback_ports, findings_ports,
                                     items_ports, milestones_ports, plans_ports)
 from omi_board.field_feedback.adapters.sqlite_reports import SqliteReports
+from omi_board.field_feedback.use_cases.adopt_item import adopt_item
 from omi_board.findings.adapters.sqlite_findings import SqliteFindings
 from omi_board.items.adapters.sqlite_deleted_items import SqliteDeletedItems
 from omi_board.items.adapters.sqlite_items import SqliteItems
@@ -78,6 +79,15 @@ def test_field_feedback_ports_binds_sqlite_and_items(conn):
     fp = field_feedback_ports(conn)
     assert isinstance(fp.reports, SqliteReports)
     assert hasattr(fp.items, "sync_feature") and not hasattr(fp.items, "reports")
+
+
+def test_adopting_the_only_sub_task_leaves_the_bug_open(conn):
+    fp = field_feedback_ports(conn)
+    with transaction(conn):
+        bug = add_item(items_ports(conn), "OMI", "bug", "B")
+        sub = add_item(items_ports(conn), "OMI", "task", "S", parent=bug)
+    assert adopt_item(fp, sub) == "FB-1"
+    assert fp.items.get_item(bug)["status"] == "todo"
 
 
 def test_read_cost_and_profile_providers_come_from_the_quota_sources():

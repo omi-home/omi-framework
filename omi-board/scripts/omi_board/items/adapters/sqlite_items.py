@@ -187,7 +187,7 @@ class SqliteItems:
 
     def readiness_rows(self):
         rows = self.conn.execute(
-            "SELECT i.id, i.number, i.key, i.kind, i.status, p.key FROM items i "
+            "SELECT i.id, i.number, i.key, i.kind, i.status, i.stage, p.key FROM items i "
             "LEFT JOIN items p ON p.id=i.parent_item_id WHERE i.project_id=1 AND NOT EXISTS "
             "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
         ).fetchall()
@@ -198,12 +198,12 @@ class SqliteItems:
             "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=i.id) ORDER BY i.number"
         ):
             deps.setdefault(item_id, []).append(dep_key)
-        return [{"key": key, "number": number, "kind": kind, "status": status,
+        return [{"key": key, "number": number, "kind": kind, "status": status, "stage": stage,
                  "parent": parent, "depends_on": deps.get(item_id, [])}
-                for item_id, number, key, kind, status, parent in rows]
+                for item_id, number, key, kind, status, stage, parent in rows]
 
     def item_dict(self, row, full=False):
-        from ..domain.catalog import effective_level
+        from ..domain.catalog import TASK_KINDS, effective_level
         iid = row["id"]
         data = {
             "key": row["key"], "kind": row["kind"], "title": row["title"],
@@ -226,6 +226,10 @@ class SqliteItems:
             "plan_review": None if row["plan_review"] is None else
                            {"state": row["plan_review"], "findings": row["plan_review_findings"]},
         }
+        if row["kind"] in TASK_KINDS:
+            data["sub_tasks"] = [r[0] for r in self.conn.execute(
+                "SELECT key FROM items WHERE parent_item_id=? AND status!='cancelled' AND NOT EXISTS "
+                "(SELECT 1 FROM feedback_reports r WHERE r.former_item_id=items.id) ORDER BY number", (iid,))]
         if full:
             data["body"] = row["body"]
         return data
