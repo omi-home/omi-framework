@@ -98,3 +98,19 @@ test("a title with <b> is escaped in the row and in the pill tooltip", () => {
   assert.match(html, /title="Waits for: &lt;b&gt;OMI-9&lt;\/b&gt; \(In progress\)"/);
   assert.doesNotMatch(html, /<b>/);
 });
+
+test("a group is a container one level under its feature and its own cost stays counted", () => {
+  const items = [
+    it("OMI-1", { kind: "feature", title: "Feature one" }),
+    it("OMI-5", { parent: "OMI-1", title: "The group", sub_tasks: ["OMI-6"], cost_usd: 1.25 }),
+    it("OMI-6", { parent: "OMI-5", title: "Sub one", cost_usd: 2.5 }),
+    it("OMI-7", { parent: "OMI-1", title: "Plain task", cost_usd: 0.75 }),
+  ];
+  const html = renderHierarchy(items, { ...snap, items }, { choice: new Map(), shown: new Map() });
+  assert.match(row(html, "OMI-5"), /class="hrow feature item task child d2\s*"/);
+  assert.match(row(html, "OMI-5"), /data-toggle="OMI-5"/);
+  assert.match(row(html, "OMI-6"), /class="hrow item child d3"/);
+  assert.match(row(html, "OMI-7"), /class="hrow item child d2"/);
+  assert.match(row(html, "OMI-1"), /<span class="num">\$4\.50<\/span>/);
+  assert.match(row(html, "OMI-5"), /<span class="num">\$3\.75<\/span>/);
+});

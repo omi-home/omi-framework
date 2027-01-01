@@ -1,4 +1,4 @@
-import { ACTIVE_STAGES, COLUMNS, columns, isStopped, isWaiting, money } from "../model/board.js";
+import { ACTIVE_STAGES, COLUMNS, columns, isGroup, isStopped, isWaiting, money } from "../model/board.js";
 import { ICON, STATUS_LABEL, STATUS_VAR, shownStatus } from "../model/labels.js";
 import { esc } from "../../shared/model/html.js";
 import { clock, costOf, kindIcon, live, pill, stoppedClock, titled } from "./fragments.js";
@@ -20,7 +20,7 @@ export function renderKanban(items, snap, state, nowMs = Date.now()) {
     return `<article class="card ${active ? "active" : ""}" style="--c:${color}" data-key="${esc(c.key)}" tabindex="0">
       <div class="top">${kindIcon(c.kind)}<span class="mono">${esc(c.key)}</span>${c.risk === "high" || c.risk === "medium" ? `<span class="badge ${c.risk}">${c.risk}</span>` : ""}</div>
       <div class="ttl">${titled(c)}</div>
-      ${parent ? `<div class="parent">${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}
+      ${parent ? `<div class="parent">${isGroup(parent) ? `<span class="mono">${esc(parent.key)}</span> ` : ""}${ICON[parent.kind] || ICON.feature}${esc(parent.title)}</div>` : ""}
       <div class="foot">${needsMain ? '<span class="badge needs-main">needs main</span>' : showStage ? pill(c, c.stage_since, nowMs) : ""}${waitsHtml}
         ${c.assignee && live(c) ? `<span class="chip-slot">${esc(c.assignee)}</span>` : ""}
         <span class="sp">${c.open_findings ? `<span class="finding" title="open findings">● ${c.open_findings}</span>` : ""}

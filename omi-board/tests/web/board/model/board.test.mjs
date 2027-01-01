@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems,
+  columns, filterItems, agentRows, diffSnapshots, elapsed, money, runCost, flowSteps, reworkSummary, modelLabel, containerDone, findingRows, findingCounts, isClosed, isWaiting, waitingLabel, exactKey, stripChips, railTab, stepDetail, stepTip, harnessChip, pipelineItems, isGroup,
   STALE_MS, isStopped, waitsForSlot, stoppedKeys, onlySignsChanged,
 } from "../../../../scripts/omi_board/web/board/model/board.js";
 import { pill } from "../../../../scripts/omi_board/web/board/components/fragments.js";
@@ -670,6 +670,22 @@ test("pipelineItems and columns keep only task kinds", () => {
   const items = [it("T", { stage: "running" }), it("C", { kind: "change", stage: "running" }), it("N", { kind: "nfr", status: "blocked" })];
   assert.deepEqual(pipelineItems(items).map((x) => x.key), ["T"]);
   assert.equal(Object.values(columns(items)).flat().some((x) => x.kind !== "task"), false);
+});
+
+test("a group is in no column and no pipeline row, its sub-tasks are", () => {
+  const group = it("OMI-5", { status: "in_progress", stage: "running", sub_tasks: ["OMI-6", "OMI-7"] });
+  const s1 = it("OMI-6", { parent: "OMI-5", status: "in_progress", stage: "running" });
+  const s2 = it("OMI-7", { parent: "OMI-5", status: "todo", stage: "ready" });
+  const plain = it("OMI-8", { status: "todo", sub_tasks: [] });
+  const items = [group, s1, s2, plain];
+  assert.equal(isGroup(group), true);
+  assert.equal(isGroup(plain), false);
+  assert.equal(isGroup(s1), false);
+  const c = columns(items);
+  assert.equal(Object.values(c).flat().some((x) => x.key === "OMI-5"), false);
+  assert.deepEqual(c.in_progress.map((x) => x.key), ["OMI-6"]);
+  assert.deepEqual(c.ready.map((x) => x.key), ["OMI-7", "OMI-8"]);
+  assert.deepEqual(pipelineItems(items).map((x) => x.key), ["OMI-6"]);
 });
 
 test("footer rows do not clip focus and labels have their own span", async () => {

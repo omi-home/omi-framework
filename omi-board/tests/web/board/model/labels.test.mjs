@@ -39,3 +39,12 @@ test("shownStatus on an older snapshot with none of the new fields", () => {
   assert.doesNotThrow(() => shownStatus({ key: "OMI-1", kind: "task", status: "todo" }));
   assert.equal(shownStatus({ key: "OMI-1", kind: "task", status: "todo" }), "ready");
 });
+
+test("isLeaf is a task kind and no group", () => {
+  assert.equal(isLeaf({ kind: "task", sub_tasks: [] }), true);
+  assert.equal(isLeaf({ kind: "bug", sub_tasks: [] }), true);
+  assert.equal(isLeaf({ kind: "chore" }), true);
+  assert.equal(isLeaf({ kind: "task", sub_tasks: ["OMI-6"] }), false);
+  assert.equal(isLeaf({ kind: "bug", sub_tasks: ["OMI-6"] }), false);
+  assert.equal(isLeaf({ kind: "feature" }), false);
+});

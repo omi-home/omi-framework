@@ -57,11 +57,12 @@ export function exactKey(items, text) {
 export const TASK_KINDS = ["task", "bug", "chore"];
 
 export const containerDone = (item) => item.status === "done";
+export const isGroup = (x) => Boolean(x.sub_tasks?.length);
 
 export function columns(items) {
   const out = Object.fromEntries(COLUMNS.map((c) => [c, []]));
   for (const x of items) {
-    if (!TASK_KINDS.includes(x.kind)) continue;
+    if (!TASK_KINDS.includes(x.kind) || isGroup(x)) continue;
     const status = shownStatus(x);
     if (out[status]) out[status].push(x);
   }
@@ -70,7 +71,7 @@ export function columns(items) {
 
 export function pipelineItems(items) {
   return items
-    .filter((x) => TASK_KINDS.includes(x.kind) && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
+    .filter((x) => TASK_KINDS.includes(x.kind) && !isGroup(x) && (ACTIVE_STAGES.includes(x.stage) || x.status === "blocked"))
     .map((x, i) => ({ x, i }))
     .sort((a, b) =>
       (b.x.status === "blocked") - (a.x.status === "blocked") || stepIndex(b.x) - stepIndex(a.x) || a.i - b.i)

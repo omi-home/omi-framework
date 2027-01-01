@@ -117,6 +117,12 @@ test("why names what a waiting item waits for", () => {
   assert.deepEqual(why(t, [dep, t]), [["Waits for", "OMI-1 (In progress)"]]);
 });
 
+test("progress of a group with a plan has no review or qc", () => {
+  const g = it("OMI-5", { kind: "task", status: "in_review", has_plan: true, sub_tasks: ["OMI-6"] });
+  const child = it("OMI-6", { parent: "OMI-5", status: "done" });
+  assert.deepEqual(progress(g, [g, child]), { done: 1, part: 0, all: 1, review: null, qc: null });
+});
+
 test("why counts the children of an in_progress parent, blocked first", () => {
   const p = it("P", { kind: "feature", status: "in_progress" });
   const items = [
