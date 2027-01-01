@@ -5,6 +5,7 @@ from ..domain.findings import new_findings
 from ..domain.stops import Stop
 from ..ports import Ports
 from ...shared.domain.errors import SquadError
+from ...shared.domain.kinds import plan_feature
 from ...shared.domain.paths import hub_path
 from ...shared.domain.squad import Squad
 
@@ -36,9 +37,10 @@ def _suite(p: Ports, sq: Squad, repo: str, key: str) -> tuple[bool, str]:
 def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
     """Spec 6.7 step 7: one quick review of the whole plan's diff, from develop at `init` to develop now."""
     tasks = p.board.tasks_of_plan(plan_rel)
-    if not tasks or not tasks[0]["parent"]:
+    key = plan_feature(tasks)
+    if key is None:
         raise SquadError(f"{plan_rel}: no imported tasks; import the plan with omi-board first")
-    key, repo = tasks[0]["parent"], tasks[0]["repo"] or ""
+    repo = tasks[0]["repo"] or ""
     start = p.state.load(key)["base_sha"]
     if not start:
         raise SquadError(f"{plan_rel}: no start point recorded; run 'omi_squad.py init {plan_rel}' first")

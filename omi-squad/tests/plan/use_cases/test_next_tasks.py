@@ -128,6 +128,32 @@ class Next(unittest.TestCase):
         # closing as done also ends the stage (omi-board Task 3); the item must not be handed out again
         self.assertEqual(self.board.show("OMI-2")["status"], "done")
 
+    def _with_list_fields(self, fields_by_key):
+        board = self.board
+
+        class Board:
+            def call(self, *args):
+                data = board.call(*args)
+                if args[0] == "list":
+                    for item in data:
+                        item.update(fields_by_key.get(item["key"], {}))
+                return data
+
+        return dataclasses.replace(wiring.plan_ports(self.sq, self.board), board=Board())
+
+    def test_a_group_is_never_listed(self):
+        # Catches: a group with a sub-task handed out to an engineer even though its stage is ready.
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
+        self.board.call("depend", "OMI-3", "OMI-2", "--remove")
+        p = self._with_list_fields({"OMI-2": {"sub_tasks": ["OMI-3"]}})
+        self.assertEqual([t["key"] for t in next_tasks(p, self.sq)], ["OMI-3"])
+
+    def test_an_item_that_waits_is_not_listed(self):
+        # Catches: `next` ignoring `waits_for`, which holds dependencies the group passes down to its sub-tasks.
+        init(dataclasses.replace(wiring.plan_ports(self.sq, self.board), containers=PlanFakeDaemon()), self.sq, "docs/plans/p.md")
+        p = self._with_list_fields({"OMI-2": {"waits_for": ["OMI-3"]}})
+        self.assertEqual([t["key"] for t in next_tasks(p, self.sq)], [])
+
 
 if __name__ == "__main__":
     unittest.main()

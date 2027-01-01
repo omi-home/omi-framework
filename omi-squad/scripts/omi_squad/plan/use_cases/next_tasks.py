@@ -1,5 +1,5 @@
 """Next: the tasks ready to run (deps done, files not locked by another item)."""
-from ...shared.domain.kinds import TASK_KINDS
+from ...shared.domain.kinds import TASK_KINDS, is_group
 from ...shared.domain.squad import Squad
 from ..ports import Ports
 
@@ -14,6 +14,8 @@ def next_tasks(p: Ports, sq: Squad, plan_rel: str | None = None) -> list[dict]:
     found = []
     for item in items:
         if item["kind"] not in TASK_KINDS or item["stage"] != "ready" or item["status"] != "todo":
+            continue
+        if is_group(item) or item.get("waits_for"):
             continue
         if any(status.get(dep) != "done" for dep in item["depends_on"]):
             continue

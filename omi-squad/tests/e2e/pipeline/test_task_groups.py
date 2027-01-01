@@ -3,6 +3,9 @@ from unittest import mock
 
 from fake_squad import PipelineBase
 from helpers import HUB_LOG, git, run_cli
+from omi_squad.entry import wiring
+from omi_squad.plan.use_cases.init import init
+from omi_squad.plan.use_cases.next_tasks import next_tasks
 from omi_squad.pipeline.domain.stops import waits_for_main
 from omi_squad.pipeline.use_cases import merge
 from omi_squad.pipeline.use_cases.run import finish, run
@@ -11,6 +14,45 @@ from omi_squad.shared.adapters.docker import volumes as docker_volumes
 from omi_squad.shared.adapters.docker.containers import DockerContainers
 from omi_squad.shared.domain import naming as docker_naming
 from omi_squad.shared.domain.errors import InfraError
+
+SUB_PLAN = """# Sub-tasks Plan
+
+### Task 5: Group
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.1: First
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.2: Second
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `shared.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 6: After
+
+**Depends:** Task 5 · **Risk:** low
+
+**Files:**
+- Modify: `c.go`
+
+- [ ] **Step 1: Write the failing test.**
+"""
 
 
 class TaskGroups(PipelineBase):
@@ -249,6 +291,46 @@ class TaskGroups(PipelineBase):
         self.assertTrue(gate)
         self.assertEqual(set(gate), {self.fake.cname("omi-2-ws-gate")})
         self.assertIn(self.fake.cname("omi-2-ws-gate"), stopped)
+
+    def _import_sub_plan(self):
+        (self.fake.host / "c.go").write_text("package a\n", encoding="utf-8")
+        git(self.fake.host, "add", "-A")
+        git(self.fake.host, "commit", "-q", "-m", "feat: c")
+        (self.sq.root / "docs" / "plans" / "q.md").write_text(SUB_PLAN, encoding="utf-8")
+        created = self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
+        return created
+
+    def test_next_follows_the_sub_tasks(self):
+        # Catches: `next` offering a group as a task, or a task that depends on it starting before all its parts.
+        _, group, first, second, after = self._import_sub_plan()
+        init(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")
+        listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
+        self.assertEqual(set(listed), {first, second})
+        self.assertNotIn(group, listed)
+        self.board.move_status(first, "done")
+        listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
+        self.assertEqual(listed, [second])
+        self.assertNotIn(after, listed)
+        self.board.move_status(second, "done")
+        self.assertEqual(self.board.show(group)["status"], "done")
+        listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq, "docs/plans/q.md")]
+        self.assertIn(after, listed)
+
+    def test_sub_tasks_of_a_half_done_task_wait(self):
+        # Catches: a sub-task starting while its group is half done at stage waiting.
+        plan = SUB_PLAN.split("### Task 5.1:")[0]
+        (self.sq.root / "docs" / "plans" / "q.md").write_text(plan, encoding="utf-8")
+        _, group = self.board.call("import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
+        self.board.move_stage(group, "waiting")
+        sub = self.board.call("add", "task", "First", "--parent", group, "--repo", "sandbox/api",
+                              "--file", "modify:a.go")["key"]
+        self.board.move_stage(sub, "ready")
+        self.assertTrue(self.board.show(sub)["waits_for"])
+        listed = [t["key"] for t in next_tasks(wiring.plan_ports(self.sq, self.board), self.sq)]
+        self.assertNotIn(group, listed)
+        self.assertNotIn(sub, listed)
 
 
 if __name__ == "__main__":

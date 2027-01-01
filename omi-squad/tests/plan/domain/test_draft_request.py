@@ -135,6 +135,7 @@ class PlainFindings(unittest.TestCase):
     def test_plain_findings_reads_each_form(self):
         rows = [
             ("plan.md:L12 [Task 2] bug: x", "plan.md:L12: bug: x", True),
+            ("plan.md:L12 [Task 5.1] bug: x", "plan.md:L12: bug: x", True),
             ("1. plan.md:L12 [Task 2] bug: x", "plan.md:L12: bug: x", True),
             ("2. plan.md:L3 q: which port?", "plan.md:L3: q: which port?", True),
             ("- plan.md:L12-L14 [Task 2]: risk: x", "plan.md:L12-L14: risk: x", True),
@@ -168,3 +169,7 @@ class TaskNumbers(unittest.TestCase):
     def test_each_heading_outside_a_code_fence(self):
         self.assertEqual([1, 3], task_numbers("# P\n### Task 1: a\n```\n### Task 9: no\n```\n### Task 3: b\n"
                                               "#### Task 4: no\nsee ### Task 5: no\n"))
+
+    def test_numbers_of_sub_tasks(self):
+        self.assertEqual([5, "5.1", "5.10", 6], task_numbers(
+            "# P\n### Task 5: a\n### Task 5.1: b\n```\n### Task 5.9: no\n```\n### Task 5.10: c\n### Task 6: d\n"))

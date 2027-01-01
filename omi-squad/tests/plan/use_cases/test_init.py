@@ -16,6 +16,7 @@ from omi_squad.plan.use_cases.init import init
 from omi_squad.shared.domain.paths import hub_path
 from omi_squad.shared.adapters import settings_file
 from omi_squad.shared.adapters.board_client import BoardClient
+from omi_squad.shared.adapters.run_state import RunState
 from omi_squad.shared.domain.errors import DirtyHost, InfraError, SquadError
 from omi_squad.shared.adapters.docker.cli import DAEMON_DOWN
 from omi_squad.shared.adapters.docker.containers import DockerContainers
@@ -23,6 +24,35 @@ from omi_squad.shared.adapters.docker.containers import DockerContainers
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 SCRIPT = PLUGIN.parent / "omi-board" / "scripts" / "omi_board.py"
 SETTING = {"version": 1, "skills": {"apps": [{"path": "sandbox/api", "stack": "go"}]}}
+GROUP_PLAN = """# Group Plan
+
+### Task 5: Group
+
+**Depends:** none · **Risk:** medium
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.1: First
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `a.go`
+
+- [ ] **Step 1: Write the failing test.**
+
+### Task 5.2: Second
+
+**Depends:** none · **Risk:** low
+
+**Files:**
+- Modify: `shared.go`
+
+- [ ] **Step 1: Write the failing test.**
+"""
 
 
 class Hub(unittest.TestCase):
@@ -219,6 +249,19 @@ class Hub(unittest.TestCase):
         with self.assertRaises(SquadError) as ctx:
             init(self._ports(), self.sq, "docs/plans/p.md")
         self.assertEqual(str(ctx.exception), "sandbox/api: no 'develop' branch; create it from main first")
+
+    def test_a_group_is_not_marked_ready(self):
+        # Catches: init marking the group ready or checking its risk, instead of its sub-tasks and the feature.
+        (self.root / "docs" / "plans" / "q.md").write_text(GROUP_PLAN, encoding="utf-8")
+        feature, group, first, second = self.board.call(
+            "import-plan", "docs/plans/q.md", "--repo", "sandbox/api")["created"]
+        self.board.call("doc", "approve", "docs/plans/q.md", "--no-review", "test")
+        self.board.call("squad-config", "profile", "remove", "reviewer-medium")
+        result = init(self._ports(), self.sq, "docs/plans/q.md")
+        self.assertEqual(result["ready"], [first, second])
+        self.assertIsNone(self.board.show(group)["stage"])
+        self.assertEqual(RunState(self.sq).load(feature)["base_sha"],
+                         git(hub_path(self.sq, "sandbox/api"), "rev-parse", "develop"))
 
 
     def test_init_refuses_hub_ahead(self):
