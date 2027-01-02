@@ -506,9 +506,11 @@ class SkillLint(unittest.TestCase):
         self.assertIn("[typescript](references/typescript.md)", step1)
         ref = (SKILLS / "backend/references/typescript.md").read_text(encoding="utf-8")
         for term in ("src/features/", "ports.ts", "src/entry/", "Hono", "npm test",
-                     "npx --no-install eslint .", "npx --no-install tsc --noEmit"):
+                     "npx --no-install eslint .", "npx --no-install tsc --noEmit",
+                     "src/entry/http/errors.ts"):
             with self.subTest(term=term):
                 self.assertIn(term, ref)
+        self.assertNotIn("shared/adapters/errors", ref)
 
     def test_setup_offers_the_style_tokens_rule(self):
         # Catches: setup never offering --tokens, so raw style values reach the gate unchecked.
@@ -541,9 +543,37 @@ class SkillLint(unittest.TestCase):
         # Catches: a plan adding a UI without turning the style check on, or adding a token in a component.
         text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
         section = text.partition("## Tasks and steps")[2].partition("## Template")[0]
-        for term in ("tokens file", "first task", "`--tokens`", "new token", "lists that file"):
+        for term in ("tokens file", "first task", "`--tokens <file>`", "new token", "lists that file",
+                     "main session", "tokens: ok"):
             with self.subTest(term=term):
                 self.assertIn(term, section)
+
+    def test_plan_orders_the_tokens_check_between_engineer_and_main_session(self):
+        # Catches: a plan letting the engineer write the settings file, or merging before the check runs.
+        section = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8").partition("## Tasks and steps")[2]
+        sentence = next(line for line in section.splitlines() if "--tokens <file>" in line)
+        for term in ("python3 /opt/omi/engineer/scripts/omi_setup.py lint --root /ws --app <path> --tokens <file>",
+                     "typescript@6", "scripts/check-tokens.mjs",
+                     "node scripts/check-tokens.mjs <source folder> <tokens file>",
+                     "main session", "settings file of an engineer is a copy"):
+            with self.subTest(term=term):
+                self.assertIn(term, sentence)
+
+    def test_setup_says_main_session_runs_the_tokens_command(self):
+        # Catches: an engineer running the style command and writing a copy of the settings file.
+        step4 = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8").partition("## 4. Skeleton")[2]
+        paragraph = step4.partition("- For a `react` or `nextjs` app")[2].partition("## 5. Baseline")[0]
+        self.assertIn("omi-squad", paragraph)
+        self.assertIn("main session", paragraph)
+
+    def test_backend_and_readme_name_typescript_tests_and_backend(self):
+        # Catches: backend section 5 omitting TypeScript beside-source tests, or README omitting the stack.
+        backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        section5 = backend.partition("## 5. Tests")[2]
+        self.assertIn("TypeScript `x.test.ts` beside `x.ts`", section5)
+        readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
+        row = next(line for line in readme.splitlines() if line.startswith("| `backend` |"))
+        self.assertIn("TypeScript", row)
 
 
 if __name__ == "__main__":

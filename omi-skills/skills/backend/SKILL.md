@@ -102,7 +102,8 @@ the `database` skill covers those too.
 
 Tests mirror modules one to one: each test file tests one source module, at the
 mirrored path (Python `tests/<feature>/<layer>/test_x.py`; Go `x_test.go` beside
-`x.go`; .NET `XTests.cs` in the mirrored test project; React `X.test.tsx` beside
-`X.tsx`). Use-case tests pass fakes for the ports; entry tests go through a real HTTP
+`x.go`; .NET `XTests.cs` in the mirrored test project;
+TypeScript `x.test.ts` beside `x.ts`; React `X.test.tsx` beside `X.tsx`).
+Use-case tests pass fakes for the ports; entry tests go through a real HTTP
 test server. Adapter tests run against a real database when the project has one for
 tests. Run the stack's test command (reference) and read the output before saying done.

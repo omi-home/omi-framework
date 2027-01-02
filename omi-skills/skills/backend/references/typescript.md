@@ -24,12 +24,12 @@ api/
     shared/
       domain/
       adapters/
-        errors.ts                    maps domain errors to HTTP
         database.ts                  connection pool
     entry/
       index.ts                       settings, wiring, start file
       config.ts                      settings from the environment
       http/
+        errors.ts                    maps feature errors to HTTP
         orders.ts                    one route file per feature
 ```
 
@@ -84,7 +84,7 @@ export function orders(repo: OrderRepository) {
 import { Hono } from "hono";
 import { loadConfig } from "./config";
 import { orders } from "./http/orders";
-import { toHttpError } from "../shared/adapters/errors";
+import { toHttpError } from "./http/errors";
 import { PgOrderRepository } from "../features/orders/adapters/orderRepository";
 
 export default {
@@ -110,7 +110,7 @@ API and pass the validated bindings in.
   start-up with a clear message. Features never read the environment. In a Worker,
   validate `env` once and pass the object into the route factory.
 - Feature errors are declared in `domain/` (for example `class OrderNotFound extends Error`).
-  One handler in `shared/adapters/errors.ts` maps them to HTTP statuses (404, 409,
+  One handler in `src/entry/http/errors.ts` maps them to HTTP statuses (404, 409,
   422) and sends anything else as 500 with a logged error; routes never catch and
   re-raise generic errors, and no stack trace or SQL error reaches the client.
 - Log structured key/value JSON at the edges (request in, error out). Never log

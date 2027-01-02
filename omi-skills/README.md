@@ -18,7 +18,7 @@ Inside Claude Code the skills are namespaced: `/omi-skills:plan`, `/omi-skills:r
 | `review` | Review one change, lists findings only; `quick` = one line per finding | fixing (`debug` / `execute`), whole repo (`audit`) |
 | `review-feedback` | Weigh and act on review comments you received | reviewing yourself (`review`) |
 | `audit` | Audit a repo or folder; `debt` = ledger of `shortcut:` comments | a single change (`review`) |
-| `backend` | Go / Python / .NET code by feature: handler, service, repository; wiring, config, errors, data access, tests | schema (`database`), UI (`ui-design`) |
+| `backend` | Go / Python / .NET / TypeScript code by feature: handler, service, repository; wiring, config, errors, data access, tests | schema (`database`), UI (`ui-design`) |
 | `database` | PostgreSQL database project (one `CREATE` per file), legacy migrations, deploy plan review, `docs/` erDiagram | queries in app code (`backend`) |
 | `ui-design` | UI/UX design with a searchable local database (needs Python 3); React/Next.js layout | backend code (`backend`), browser tests (`e2e`) |
 | `e2e` | Drive a browser with playwright-cli (`npm i -g @playwright/cli@0.1.25`) | UI look (`ui-design`), unit tests (`execute`) |

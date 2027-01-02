@@ -242,6 +242,67 @@ class Detect(unittest.TestCase):
                       "(go, python, dotnet, react, nextjs, typescript, database project)",
                       detect(root, self.tree)["notes"][-1])
 
+    def test_detect_tools_root_with_typescript_app_below(self):
+        # Catches: a root package.json of tools registered as an app alongside its API.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"devDependencies": {"typescript": "6", "eslint": "9"}}),
+            "api/package.json": json.dumps({"dependencies": {"hono": "4"},
+                                            "devDependencies": {"typescript": "5"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [{"path": "api", "stack": "typescript"}])
+        self.assertIn(".: left out (a package.json of tools, with the apps below it)", result["notes"])
+
+    def test_detect_tools_root_with_web_and_go_apps_below(self):
+        # Catches: a tools root proposed as a TypeScript API next to web and Go apps.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"devDependencies": {"typescript": "6", "eslint": "9"}}),
+            "web/package.json": json.dumps({"dependencies": {"react": "19"}}),
+            "api/go.mod": "module x\n",
+        })
+        result = detect(root, self.tree)
+        self.assertEqual({a["path"]: a["stack"] for a in result["config"]["apps"]},
+                         {"web": "react", "api": "go"})
+        self.assertIn(".: left out (a package.json of tools, with the apps below it)", result["notes"])
+
+    def test_detect_tools_root_without_apps_below_is_typescript(self):
+        # Catches: a lone TypeScript package with no apps below it left out by the tools rule.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"devDependencies": {"typescript": "6", "eslint": "9"}}),
+            "tsconfig.json": "{}",
+        })
+        self.assertEqual(detect(root, self.tree)["config"]["apps"], [{"path": ".", "stack": "typescript"}])
+
+    def test_detect_root_with_dependencies_stays_typescript(self):
+        # Catches: an app with dependencies left out because tools sit below it.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"dependencies": {"hono": "4"},
+                                        "devDependencies": {"typescript": "6"}}),
+            "tools/package.json": json.dumps({"devDependencies": {"eslint": "9"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"][0], {"path": ".", "stack": "typescript"})
+
+    def test_detect_tools_root_with_src_folder_is_typescript(self):
+        # Catches: a TypeScript app with only devDependencies and src/ left out by the tools rule.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"devDependencies": {"typescript": "6", "eslint": "9"}}),
+            "src/entry/index.ts": "",
+            "docs/package.json": json.dumps({"devDependencies": {"mkdocs": "1"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"][0], {"path": ".", "stack": "typescript"})
+
+    def test_detect_tools_root_looks_below_at_any_depth(self):
+        # Catches: the tools rule missing a nested app marker beyond the first folder level.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"devDependencies": {"typescript": "6"}}),
+            "services/api/pyproject.toml": "",
+        })
+        result = detect(root, self.tree)
+        self.assertIn(".: left out (a package.json of tools, with the apps below it)", result["notes"])
+        self.assertEqual(result["config"]["apps"], [{"path": "services/api", "stack": "python"}])
+
 
 if __name__ == "__main__":
     unittest.main()

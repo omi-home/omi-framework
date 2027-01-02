@@ -33,6 +33,7 @@ const omi = [
   {
     // domain
     files: [`**/features/*/domain/**/*.${FILES}`, `**/shared/domain/**/*.${FILES}`],
+    ignores: ["**/*.{test,spec}.*"],
     rules: {
       ...imports(
         [layer("use-cases"), "domain is pure: it must not import use-cases/. Move the code that needs it into use-cases/."],
@@ -60,6 +61,7 @@ const omi = [
   {
     // use-cases
     files: [`**/features/*/use-cases/**/*.${FILES}`, `**/shared/use-cases/**/*.${FILES}`],
+    ignores: ["**/*.{test,spec}.*"],
     rules: {
       ...imports(
         [layer("adapters"), "use-cases/ must not import adapters/: name what you need in ports.ts and let entry/ pass the adapter in."],
@@ -72,6 +74,7 @@ const omi = [
   {
     // adapters
     files: [`**/features/*/adapters/**/*.${FILES}`, `**/shared/adapters/**/*.${FILES}`],
+    ignores: ["**/*.{test,spec}.*"],
     rules: imports([ENTRY, "adapters/ must not import entry/: entry/ wires the parts: pass the value in."]),
   },
 ];

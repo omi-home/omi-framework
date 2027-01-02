@@ -98,7 +98,8 @@ uses but keeps no database project for), offer the skeleton; ask before running 
   offer `<omi-setup> lint --app <path> --tokens <file>`: `--tokens` names that tokens file
   relative to the app and writes the style check into the app, adding its command to `lint` once,
   even with `architecture` off. Every style value outside that tokens file then stops the gate;
-  the exception is one line marked `tokens-ok: <reason>`.
+  the exception is one line marked `tokens-ok: <reason>`. In a project with omi-squad the command
+  counts only when the main session runs it: the settings file of an engineer is a copy.
 
 ## 5. Baseline
 

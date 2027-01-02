@@ -11,6 +11,8 @@ DB_PATTERNS = {
 TEST_COMMANDS = {"go": "go test ./...", "python": "python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider",
                  "dotnet": "dotnet test"}
 MAX_DEPTH = 4
+TOOLS_REASON = "a package.json of tools, with the apps below it"
+APP_FILES = ("package.json", "go.mod", "pyproject.toml", "setup.py", "requirements.txt")
 # Folders (globs relative to the app) that hold one feature each; the architecture rules start from them.
 FEATURE_FOLDERS = {"go": ("internal/*",), "python": ("src/*/features/*",), "react": ("src/features/*",),
                    "nextjs": ("features/*", "src/features/*"), "typescript": ("src/features/*",),
@@ -46,9 +48,21 @@ def _web_stack(files: set[str], package: dict | None) -> tuple[str | None, str]:
     return None, "package.json without react or next"
 
 
-def _stack_of(files: set[str], package: dict | None, has_src: bool) -> tuple[str | None, str]:
+def _package_of_tools(package: dict | None, has_src: bool, has_app_below: bool) -> bool:
+    return (isinstance(package, dict) and not package.get("dependencies")
+            and not has_src and has_app_below)
+
+
+def _has_app_file(files: set[str]) -> bool:
+    return bool(files & set(APP_FILES)) or any(f.endswith((".csproj", ".sln")) for f in files)
+
+
+def _stack_of(files: set[str], package: dict | None, has_src: bool,
+              has_app_below: bool = False) -> tuple[str | None, str]:
     """(stack, reason); stack None with a reason when the folder is a project of no supported stack."""
     web, reason = _web_stack(files, package)
+    if web == "typescript" and _package_of_tools(package, has_src, has_app_below):
+        return None, TOOLS_REASON
     backend = None
     if "go.mod" in files:
         backend = "go"

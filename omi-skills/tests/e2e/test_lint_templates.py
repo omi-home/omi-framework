@@ -22,6 +22,11 @@ def _list(text: str, name: str) -> list[str]:
     return re.findall(r'"([^"]+)"', body)
 
 
+def _block_list(block: str, key: str) -> list[str]:
+    body = re.search(rf"\b{key}: \[(.*?)\]", block, re.S).group(1)
+    return re.findall(r'"([^"]+)"', body)
+
+
 def _glob_re(glob: str) -> re.Pattern:
     """Minimal glob: `**`, `*`, `{a,b}` (empty alternative allowed)."""
     out, i = "", 0
@@ -131,6 +136,30 @@ class LintTemplates(unittest.TestCase):
         self.assertIn("[PORTS_IMPORTS,", layers["domain"])
         self.assertIn('"**/features/*/ports.ts"', text)
         self.assertIn('"**/shared/ports.ts"', text)
+
+    def test_typescript_test_files_are_free(self):
+        # Catches: omi-lint leaving tests free while the TypeScript ESLint blocks refuse them.
+        text = (LINT / "typescript/eslint.omi.mjs").read_text(encoding="utf-8")
+        layers = {p.split("\n", 1)[0]: p for p in text.split("    // ")[1:]}
+        for name in ("domain", "use-cases", "adapters"):
+            self.assertIn('ignores: ["**/*.{test,spec}.*"]', layers[name], name)
+        self.assertNotIn("ignores:", layers["ports"])
+        for stack in ("react", "nextjs"):
+            web = (LINT / stack / "eslint.omi.mjs").read_text(encoding="utf-8")
+            self.assertNotIn("**/*.{test,spec}.*", web)
+        ignores = _glob_re(_block_list(layers["domain"], "ignores")[0])
+        for rel in ("src/features/orders/domain/order.test.ts",
+                    "src/features/orders/use-cases/order.spec.ts"):
+            self.assertIsNotNone(ignores.match(rel), rel)
+        self.assertIsNone(ignores.match("src/features/orders/domain/order.ts"))
+
+    def test_typescript_domain_source_still_refuses_node_io(self):
+        # Catches: the test ignores swallowing real domain files that import node:fs.
+        text = (LINT / "typescript/eslint.omi.mjs").read_text(encoding="utf-8")
+        domain = text.split("    // domain\n", 1)[1].split("  {\n    // ports", 1)[0]
+        self.assertIn("noIo", domain)
+        self.assertIn('lib(NODE_IO, true)', text)
+        self.assertIn("fs", NODE_IO_MODULES)
 
     def test_entry_globs_cover_every_web_place_entry(self):
         # Catches: an entry file web_place accepts that the eslint entry rule does not cover.
