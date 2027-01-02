@@ -3,6 +3,8 @@ import re
 
 from ...pipeline.domain.findings import FINDING, HEADING, PREVIOUS, new_findings, unread_verdict
 
+LABEL = "plan-review"
+
 # Word for word from "What the reviewer checks" in the design of the draft review.
 CHECKS = """\
 - every caller, copy and other plugin that uses what a task changes is in a task's Files;

@@ -165,6 +165,12 @@ class PlainFindings(unittest.TestCase):
                 self.assertFalse(unreadable(plain))
 
 
+class DraftReviewChore(unittest.TestCase):
+    def test_the_label_lives_in_the_domain(self):
+        from omi_squad.plan.domain import draft_request
+        self.assertEqual(getattr(draft_request, "LABEL", None), "plan-review")
+
+
 class TaskNumbers(unittest.TestCase):
     def test_each_heading_outside_a_code_fence(self):
         self.assertEqual([1, 3], task_numbers("# P\n### Task 1: a\n```\n### Task 9: no\n```\n### Task 3: b\n"

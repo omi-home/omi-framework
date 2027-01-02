@@ -2,8 +2,8 @@
 import unittest
 
 import helpers  # noqa: F401
-from omi_squad.pipeline.domain.findings import (FINDING, _closed, _numbered, _slug, has_findings, new_findings,
-                                                 repeated_files, unread_verdict)
+from omi_squad.pipeline.domain.findings import (FINDING, _NOT_CLOSED, _OPEN_END, _closed, _numbered, _slug,
+                                                 has_findings, new_findings, repeated_files, unread_verdict)
 
 
 class FindingLine(unittest.TestCase):
@@ -167,6 +167,18 @@ class ClosedFindings(unittest.TestCase):
                      "- a.go:L9: risk: the leak (fixed in abc123)"):
             with self.subTest(line):
                 self.assertEqual(self._counts(line), [])
+
+    def test_not_closed_with_a_fix_commit_at_the_end_is_closed(self):
+        line = "- a.go:L9: risk: the leak is not closed (fixed in abc1234)"
+        self.assertEqual(self._counts(line), [])
+
+    def test_partly_partially_and_not_fully_fixed_are_open(self):
+        for tail in ("— partly fixed", "— partially fixed", "— not fully fixed"):
+            line = f"- a.go:L9: risk: the leak {tail}"
+            with self.subTest(line):
+                self.assertEqual(self._counts(line), [("risk", line)])
+                self.assertIsNotNone(_OPEN_END.search(line))
+                self.assertIsNotNone(_NOT_CLOSED.search(line))
 
 
 class NewFindings(unittest.TestCase):

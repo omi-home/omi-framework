@@ -75,14 +75,14 @@ def review_plan(p: Ports, sq: Squad, plan_rel: str) -> Stop | None:
                                          for path in design_paths(task)))
             for rel in designs:
                 p.runs.copy_design(key, rel)
-            criteria_line = (f"The acceptance criteria: /runs/{key}/criteria.md. For each one, check that the code "
-                             "does it for every variant it covers (harness, stack, system, role); one it does not "
-                             "is a `bug`." if criteria else None)
+            criteria_line = ([f"The acceptance criteria: /runs/{key}/criteria.md. For each one, check that the code "
+                              "does it for every variant it covers (harness, stack, system, role); one it does not "
+                              "is a `bug`."] if criteria else [])
             request_lines = [
                 f"# Plan review: {plan_rel}", "",
                 f"Repository: /ws/{repo}. Review the whole plan's change: `git diff {start}..origin/{sq.base_branch}`.",
                 f"The plan: /runs/{key}/plan.md.",
-                *((criteria_line,) if criteria_line else ()),
+                *criteria_line,
                 *(f"The approved design: /runs/{key}/design/{rel.rsplit('/', 1)[-1]}/. "
                   "Compare the change with it." for rel in designs),
             ]

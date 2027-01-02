@@ -252,6 +252,31 @@ class Release(unittest.TestCase):
         self.assertIn(waiting, str(ctx.exception))
         self.assertIn("wait", str(ctx.exception))
 
+    def test_a_draft_review_runs_and_no_task_does(self):
+        self.accepted()
+        review = self.board.call("add", "chore", "Plan reviews of sandbox/api",
+                                 "--repo", "sandbox/api", "--level", "medium")["key"]
+        self.board.call("label", review, "plan-review")
+        self.board.move_stage(review, "review")
+        waiting_review = self.board.call("add", "chore", "Another plan review",
+                                         "--repo", "sandbox/api", "--level", "medium")["key"]
+        self.board.call("label", waiting_review, "plan-review")
+        self.board.move_stage(waiting_review, "waiting")
+        self.assertEqual(start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api"),
+                         {"version": "v0.1.0", "pr": 7})
+
+    def test_a_draft_review_and_a_task_at_gate_name_only_the_task(self):
+        self.accepted()
+        review = self.board.call("add", "chore", "Plan reviews of sandbox/api",
+                                 "--repo", "sandbox/api", "--level", "medium")["key"]
+        self.board.call("label", review, "plan-review")
+        self.board.move_stage(review, "review")
+        task = self.board.call("add", "task", "G", "--repo", "sandbox/api")["key"]
+        self.board.move_stage(task, "gate")
+        with self.assertRaises(SquadError) as ctx:
+            start(wiring.release_ports(self.sq, self.board), self.sq, "sandbox/api")
+        self.assertEqual(f"tasks still in flight: {task}; release when they stop", str(ctx.exception))
+
     def test_slots_stopped_when_suite_fails(self):
         self.accepted()
         self.suite.stop()
