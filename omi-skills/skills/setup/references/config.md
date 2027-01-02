@@ -38,7 +38,7 @@ stops every squad command that loads the settings; keep it short, since each pac
 |---|---|
 | `apps` | The list of apps (required). It may be empty, for a project with no app yet: omi-lint then checks nothing, and once an app exists `detect --write` fills in `apps`, and `verify` only when that list is empty or missing. |
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
-| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
+| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `typescript`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. For a Go app with a `database`, a Go package may sit in the first folder of the path (`database/embed.go` for `database/scripts/migrations`). |
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. An object may also hold `"coverage"`: the coverage file the command writes, relative to the app without `..`, for example `{"run": "go test -coverpkg=./... -coverprofile=coverage.out ./...", "coverage": "coverage.out"}`. Without `-coverpkg`, code run only by another package's tests counts as untested. An object may also hold `"related"` (below). |
@@ -67,7 +67,7 @@ minutes. Tests must then be independent (`execute` rule).
 | `python` | `python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider` | pytest-xdist per test; needs `pytest` and `pytest-xdist>=3.2` installed |
 | `go` | `go test ./...` | packages in parallel; add `t.Parallel()` inside tests |
 | `dotnet` | `dotnet test` | xUnit runs in parallel by default; MSTest needs `[assembly: Parallelize]` |
-| Node (`react`, `nextjs`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
+| Node (`react`, `nextjs`, `typescript`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
 
 A test that must run alone: with xdist, put it in a group and run with
 `--dist loadgroup` (`@pytest.mark.xdist_group("name")`); with xUnit, put it in a
@@ -105,16 +105,19 @@ still name-checked.
   `src/<App>/Properties/…`, `src/<App>/Program.cs`. Folders and files PascalCase
   (dotted names such as `Shop.Api` are fine); `src/` and `tests/` stay lowercase.
 - **`react`** (`.ts .tsx .js .jsx`): `src/features/<feature>/…`, `src/shared/…`,
-  `src/components/ui/…` (shadcn), `src/{main,App,index}.tsx`, `src/vite-env.d.ts`, root `*.config.*`.
+  `src/components/ui/…` (shadcn), `src/{main,App,index}.tsx`, `src/vite-env.d.ts`, root `*.config.*`,
+  `public/…` (any name).
 - **`nextjs`**: `app/` (or `src/app/`) holds only route files (`page`, `layout`,
   `loading`, `error`, `not-found`, `route`, `template`, `default`, `global-error`,
   metadata images, `sitemap`, `robots`, `manifest`). Everything else goes in
   `features/<feature>/`, `shared/` or `components/ui/` (optionally under `src/`), plus
-  `middleware`, `proxy`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: `init`
+  `middleware`, `proxy`, `instrumentation`, root `*.config.*`, `next-env.d.ts`, `public/…` (any name). shadcn: `init`
   always writes `lib/utils.ts`, so after it move that file to `shared/utils.ts` and set
   `aliases.utils` in `components.json` to `@/shared/utils`; `add` then rewrites
   `@/lib/utils` imports to it (shadcn CLI 4.24; its own components import `cn` from the
   `cn` package).
+- **`typescript`** (`.ts .tsx .js .jsx`): `src/features/<feature>/…`, `src/shared/…`, `src/entry/…`,
+  root `*.config.*`, root `*.d.ts` and `src/*.d.ts`. Folders kebab-case; files camelCase or kebab-case.
 - **Web naming** (`react`, `nextjs`): folders kebab-case (route segments such as
   `[id]`, `[...slug]`, `(group)`, `@slot`, `_private` are fine inside `app/`);
   `.tsx/.jsx` components PascalCase, hooks `useThing`, plus `index`/`main`; `.ts/.js`
@@ -127,18 +130,21 @@ still name-checked.
 Run only with `skills.architecture` true, except a Go app with `apps[].layers`: declaring the
 table turns the Go rules on for that app alone. Feature folders, per stack: `go` `internal/<feature>`
 (not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
-`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
+`nextjs` `features/<feature>` or `src/features/<feature>`; `typescript` `src/features/<feature>`;
+`dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
 names the file, the line for an import or a call, and where the code goes.
 
-Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
-(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
+Linter configs (`go`, `react`, `nextjs`, `typescript`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
+(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js, TypeScript) from `templates/lint/`, each
 only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
 to the app's `lint` once (the same command in `verify` is moved there; a longer command that only contains the linter stays). An existing config is never changed: the command prints the import
 line and the `...omi` entry to add; for Go it prints the template's `linters:` block to merge in
 (none when the config already holds both `domain` and `usecase` globs). An eslint 8 style config (`.eslintrc*`, `eslintConfig` in
 `package.json`) counts as the app's own: only `eslint.omi.mjs` is written, with a note that eslint 9+
 needs an `eslint.config.*`. It installs nothing; it prints the one install command.
+
+Style tokens (`react`, `nextjs`): `<omi-setup> lint --app <path> --tokens <file>` uses `--tokens` to name the app's tokens file, writes `check-tokens.mjs` and adds its command to `apps[].lint` once, with `skills.architecture` off too; no new field is added to `.omi/omi-setting.json`. Every raw style value outside the tokens file then stops the gate, except a line marked `tokens-ok: <reason>`.
 
 ## Database projects (stack `database`, PostgreSQL)
 

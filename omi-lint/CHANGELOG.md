@@ -1,3 +1,23 @@
+## 0.7.0 (2027-01-02)
+
+### Features
+
+- layer rules of a TypeScript API
+- layout and names of a TypeScript API
+
+### Fixes
+
+- a blanked bracket is still a call
+- a fetch call is never hidden or doubled
+- a method named fetch is no call of fetch
+- no lost fix round after a usage limit, public/ free in plans
+- a usage limit at the review never costs a second engineer run
+- leave the public folder of a web app alone
+
+### Other
+
+- wrap a long line
+
 ## 0.6.0 (2027-01-01)
 
 ### Features

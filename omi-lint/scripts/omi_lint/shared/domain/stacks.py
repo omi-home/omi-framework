@@ -89,6 +89,8 @@ def dotnet_names(parts, i, is_file):
 
 
 def web_names(parts, i, is_file):
+    if parts[0] == "public" and i > 0:
+        return None
     name = parts[i]
     in_app = NEXT_APP.match("/".join(parts[: i + 1]) + "/") is not None and parts[i] != "app"
     if not is_file:
@@ -105,6 +107,18 @@ def web_names(parts, i, is_file):
         if COMPONENT.match(base) and set(suffixes) <= FILE_SUFFIXES:
             return None
         return f"'{name}' is not a PascalCase component (or useHook)", ".".join([to_pascal(base), *suffixes]) + ext
+    if MODULE.match(stem):
+        return None
+    return f"'{name}' is not camelCase or kebab-case", to_kebab(stem) + ext
+
+
+def typescript_names(parts, i, is_file):
+    name = parts[i]
+    if not is_file:
+        if KEBAB.match(name):
+            return None
+        return f"folder '{name}' is not kebab-case", to_kebab(name)
+    stem, ext = _split(name, True)
     if MODULE.match(stem):
         return None
     return f"'{name}' is not camelCase or kebab-case", to_kebab(stem) + ext
@@ -160,7 +174,7 @@ STACKS: dict[str, StackRules] = {
     "react": StackRules(
         WEB_EXTS,
         _rx(r"^src/(features/[^/]+/.+|shared/.+|components/ui/.+|(main|App|index)(\.(test|spec))?\.(t|j)sx?"
-            r"|vite-env\.d\.ts)$", CONFIG_FILE),
+            r"|vite-env\.d\.ts)$", CONFIG_FILE, r"^public/.+"),
         "move into src/features/<feature>/ or src/shared/",
         web_names,
     ),
@@ -168,10 +182,17 @@ STACKS: dict[str, StackRules] = {
         WEB_EXTS,
         _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+"
             r"|(middleware|proxy|instrumentation)(\.(test|spec))?\.(ts|js))$",
-            CONFIG_FILE, r"^next-env\.d\.ts$"),
+            CONFIG_FILE, r"^next-env\.d\.ts$", r"^public/.+"),
         "move into features/<feature>/ or shared/",
         web_names,
         next_app=True,
+    ),
+    "typescript": StackRules(
+        WEB_EXTS,
+        _rx(r"^src/features/[^/]+/.+", r"^src/shared/.+", r"^src/entry/.+",
+            CONFIG_FILE, r"^[^/]+\.d\.ts$", r"^src/[^/]+\.d\.ts$"),
+        "move into src/features/<feature>/, src/shared/ or src/entry/",
+        typescript_names,
     ),
     "plugin": StackRules((".py",), _rx(r".+"), "", plugin_names),  # a Claude Code plugin repo: no layout rule
     "database": StackRules(

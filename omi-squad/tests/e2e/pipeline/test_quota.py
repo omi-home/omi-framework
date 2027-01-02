@@ -3,7 +3,7 @@ from datetime import datetime
 from unittest import mock
 
 from fake_squad import PipelineBase, add_account, off_now
-from helpers import STREAM_LIMIT, run_cli
+from helpers import STREAM_LIMIT, git, run_cli
 from omi_squad.pipeline.domain.stops import needs_main
 from omi_squad.pipeline.use_cases import run_task
 from omi_squad.pipeline.use_cases.run import run
@@ -123,6 +123,101 @@ class Quota(PipelineBase):
         self.assertEqual(len(argvs), 2)
         self.assertIn("--resume", argvs[1])
         self.assertEqual(argvs[1][argvs[1].index("--resume") + 1], "s-1")
+
+    def _limit(self, *_):
+        self.limited = {"tok-A", "tok-B"}
+
+    def _lift(self):
+        self.limited = set()
+        for name in ("A", "B"):
+            self.board.call("squad-config", "account", "rest", name, "--until", "none", "--error", "")
+
+    def _freed(self):
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"], self.board.call("locks")), ("ready", "todo", []))
+
+    def _quota_at_review(self):
+        """OMI-2 passed its gate, then every reviewer was limited; the limit is lifted again."""
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"}, also=self._limit)
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "quota")])
+        self._freed()
+        self._lift()
+
+    def test_run_after_a_limited_review_goes_on_at_the_gate(self):
+        # Catches: the next `run` dispatching a reviewed-only task again, so its finished work is thrown away.
+        self._quota_at_review()
+        commit = git(self.fake.hub(), "rev-parse", "task/OMI-2")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")], stops)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
+        self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
+        self.assertIn(commit, git(self.fake.hub(), "rev-list", "develop").split())
+
+    def test_run_after_a_quota_at_the_review_of_a_task_without_a_done_report_merges_it(self):
+        # Catches: the run after the limit dispatching a reviewed task again because its report is not
+        # DONE (its engineer asked a question), so a second engineer run throws the work away.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"},
+                                                 status="NEEDS_DECISION", question="may I also touch shared.go?")
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "needs_decision")])
+        self.board.call("edit", "OMI-2", "--file", "modify:shared.go")   # main answered: Files corrected
+        self.limited = {"tok-A", "tok-B"}   # the gate passes, every reviewer is limited
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertIn("OMI-2 quota:", out)
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["last_stop"], state["stage_before_wait"]), ("quota", "review"))
+        self._freed()
+        self._lift()
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // thrown away\n"})
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")], stops)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)   # one engineer run in all
+        self.assertIn("NEEDS_DECISION",
+                      (self.fake.runs("OMI-2") / "report.md").read_text(encoding="utf-8"))
+
+    def test_run_after_a_limited_fix_round_gives_the_same_file_again(self):
+        # Catches: the fix message lost, the branch reset, or an older `stage_before_wait` (`review`, of the findings
+        # stop) sending the unfixed work to the gate.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"})
+        self.fake.reviewer = self.fake.reviewer_writes("a.go:L1: risk: unchecked error", "No findings.")
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "findings")])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["stage_before_wait"], "review")
+        commit = git(self.fake.hub(), "rev-parse", "task/OMI-2")
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("check the error\n", encoding="utf-8")
+        self._limit()
+        stops = run(self.ports(), self.sq, ["OMI-2"], start="fix", message_file="/runs/OMI-2/fix-1.md")
+        self.assertEqual(self.kinds(stops), [("OMI-2", "quota")])
+        self._freed()
+        self._lift()
+        seen = []
+        self.fake.agent = self.fake.agent_writes(
+            {"shared.go": "package a // fixed\n"},
+            also=lambda _key, cwd: seen.append(git(cwd, "rev-list", "HEAD").split()))
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")], stops)
+        argvs = self.fake.harness_argvs()
+        self.assertEqual(len(argvs), 2)
+        self.assertIn("/runs/OMI-2/fix-1.md", " ".join(argvs[1]))
+        self.assertIn(commit, seen[0])
+        self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], 1)   # the round that ran, once
+
+    def test_run_while_another_item_holds_the_lock_is_refused_and_goes_on_later(self):
+        # Catches: the refused run parking the item or forgetting the quota stop, so the next one starts over.
+        self._quota_at_review()
+        self.board.call("lock", "OMI-3")   # shares shared.go
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual([(s.kind, s.detail) for s in stops],
+                         [("refused", "omi-board: locked: shared.go (OMI-3)")])
+        item = self.board.show("OMI-2")
+        self.assertEqual((item["stage"], item["status"]), ("ready", "todo"))
+        self.assertEqual(RunState(self.sq).load("OMI-2")["last_stop"], "quota")
+        self.board.call("unlock", "OMI-3")
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")], stops)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)
 
 
 if __name__ == "__main__":

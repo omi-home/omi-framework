@@ -10,6 +10,7 @@ from .full_suite import full_suite
 from ..domain.changelog import _prepend, changelog
 from ..domain.versions import next_version
 from ..ports import Ports
+from ...plan.domain.draft_request import LABEL
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.kinds import is_group, owner_of
 from ...shared.domain.paths import hub_path
@@ -103,7 +104,7 @@ def removes_release_group(fn):
 
 @removes_release_group
 def start(p: Ports, sq: Squad, repo: str) -> dict:
-    items = p.board.call("list")
+    items = [i for i in p.board.call("list") if LABEL not in i.get("labels", [])]
     busy = [i["key"] for i in items if i["stage"] in ACTIVE]
     if busy:
         raise SquadError(f"tasks still in flight: {', '.join(busy)}; release when they stop")

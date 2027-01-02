@@ -10,6 +10,10 @@ class Stacks(unittest.TestCase):
     def test_plugin_stack_has_no_layer(self):
         self.assertEqual(stacks_mod.stacks_of([{"path": "fw", "stack": "plugin"}]), [])
 
+    def test_typescript_stack_has_no_layer(self):
+        # Catches: a TypeScript API failing the squad config check for having no image layer.
+        self.assertEqual(stacks_mod.stacks_of([{"path": "api", "stack": "typescript"}]), [])
+
     def test_stacks_of(self):
         self.assertEqual(stacks_mod.stacks_of([{"stack": "go", "database": "postgres"}, {"stack": "nextjs"}]),
                          ["go", "postgres"])

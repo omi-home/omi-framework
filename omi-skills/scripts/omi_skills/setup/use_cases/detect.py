@@ -1,12 +1,13 @@
 """detect: find apps, stacks, databases, migrations folders and verify commands."""
-from ..domain.stack_detection import BACKENDS, TEST_COMMANDS, _database, _stack_of
+from ..domain.stack_detection import BACKENDS, TEST_COMMANDS, _database, _has_app_file, _stack_of
 from ..ports import ProjectTree
 
 
 def detect(root, tree: ProjectTree) -> dict:
     """Return {"config": proposed `skills` section, "notes": [...]}."""
     apps, notes = [], []
-    for rel, here, files in tree.walk_dirs(root):
+    folders = list(tree.walk_dirs(root))
+    for rel, here, files in folders:
         # Nothing inside a database project is another app (it may hold tooling of its own).
         if any(a["stack"] == "database" and rel.startswith(a["path"] + "/") for a in apps):
             continue
@@ -15,8 +16,12 @@ def detect(root, tree: ProjectTree) -> dict:
             apps.append({"path": rel, "stack": "database", "database": db_project, "_tests": False})
             continue
         package = tree.package(here) if "package.json" in files else None
-        has_src = "requirements.txt" in files and tree.is_dir(here / "src")
-        stack, reason = _stack_of(files, package, has_src)
+        has_src = tree.is_dir(here / "src")
+        prefix = "" if rel == "." else rel + "/"
+        has_app_below = package is not None and any(
+            p != rel and p.startswith(prefix) and _has_app_file(sub_files)
+            for p, _, sub_files in folders)
+        stack, reason = _stack_of(files, package, has_src, has_app_below)
         if stack is None:
             if reason:
                 notes.append(f"{rel}: left out ({reason})")
@@ -64,5 +69,6 @@ def detect(root, tree: ProjectTree) -> dict:
         else:
             notes.append(f"{a['path']}: no tests found, no verify command")
     if not apps:
-        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, database project)")
+        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, typescript, "
+                     "database project)")
     return {"config": {"apps": apps, "verify": verify, "mode": "block", **config_extra}, "notes": notes}

@@ -35,6 +35,21 @@ class RepoFiles:
     def is_file(self, rel):
         return (self.root / rel).is_file() or (self.repo_dir is not None and (self.repo_dir / rel).is_file())
 
+    def is_folder(self, rel):
+        base = self.repo_dir if self.repo_dir is not None else self.root
+        return (base / rel).is_dir()
+
+    def repo_name(self):
+        """The repo's path from the workspace (`sandbox/shop`); the folder's name for the workspace root
+        or a repo outside it, and "" when no repo is checked."""
+        if self.repo_dir is None:
+            return ""
+        try:
+            rel = self.repo_dir.resolve().relative_to(self.root.resolve())
+        except ValueError:
+            return self.repo_dir.name   # outside the workspace
+        return "/".join(rel.parts) or self.repo_dir.name
+
     def id_prefix(self):
         return id_prefix(self.root)
 

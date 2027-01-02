@@ -23,7 +23,7 @@ class TemplatesAdapter(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_every_stack_has_a_template(self):
-        self.assertEqual({p.name for p in TEMPLATES.iterdir()} - {"lint"}, set(STACKS) - set(NO_SCAFFOLD))
+        self.assertEqual({p.name for p in TEMPLATES.iterdir()} - {"lint", "style"}, set(STACKS) - set(NO_SCAFFOLD))
         self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
     def test_directory_rejects_unknown_stacks_and_engines(self):
@@ -42,12 +42,22 @@ class TemplatesAdapter(unittest.TestCase):
         self.assertNotIn(target / "cmd" / "api" / "main.go", created)
         self.assertEqual((target / "cmd" / "api" / "main.go").read_text(encoding="utf-8"), "// mine\n")
 
+    def test_typescript_template_files(self):
+        # Catches: a TypeScript API skeleton missing its entry point or feature/shared folders.
+        folder = TEMPLATES / "typescript"
+        self.assertEqual({p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()},
+                         {"src/entry/index.ts", "src/features/.gitkeep", "src/shared/.gitkeep"})
+
     def test_lint_templates_per_stack(self):
         # Catches: a linter template the lint command cannot find; a stack that gets one by mistake.
-        self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs"})
+        self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs", "typescript"})
         self.assertEqual(set(self.templates.lint("go")), {".golangci.yml"})
         self.assertEqual(set(self.templates.lint("react")), {"eslint.omi.mjs", "eslint.config.mjs"})
         self.assertEqual(set(self.templates.lint("nextjs")), {"eslint.omi.mjs", "eslint.config.mjs"})
+        self.assertEqual(set(self.templates.lint("typescript")), {"eslint.omi.mjs", "eslint.config.mjs"})
+
+    def test_style_gives_the_script(self):
+        self.assertEqual(self.templates.style(), (TEMPLATES / "style/check-tokens.mjs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -1,15 +1,15 @@
 ---
 name: backend
 description: >
-  Use when writing or organising server-side code in Go, Python or .NET: where a
-  feature's files go, the Clean Architecture layers inside the feature (domain,
+  Use when writing or organising server-side code in Go, Python, .NET or TypeScript:
+  where a feature's files go, the Clean Architecture layers inside the feature (domain,
   use_cases, ports.py, adapters), wiring in the entry point, config, errors, logging,
   data access against the database project, and backend tests. Also adding an endpoint
   or a new backend feature.
   Not for: tables, columns, schema or deploy scripts (use `database`), UI (`ui-design`),
   keeping a change small (`lean`), carrying out a written plan (`execute`), finding a
   bug's cause (`debug`), or creating the app's folders (`setup`).
-  Từ khoá: backend, API, endpoint, máy chủ, Go, Python, .NET, C#, tổ chức code,
+  Từ khoá: backend, API, endpoint, máy chủ, Go, Python, .NET, C#, TypeScript, tổ chức code,
   tính năng, use_cases, ports, thêm endpoint.
 ---
 
@@ -33,18 +33,19 @@ together. The layout per stack (spec Layout section):
 ```
 
 An app with `layers` in its settings follows its table, not the feature folders; ports stay beside the layer that uses them. Go `internal/<feature>/{domain,usecase,adapter}` with `cmd/` as entry; .NET
-`src/<App>/<Feature>/{Domain,UseCases,Adapters}` with `Api/` as entry; React
+`src/<App>/<Feature>/{Domain,UseCases,Adapters}` with `Api/` as entry; TypeScript
+`src/features/<feature>/{domain,use-cases,adapters}` with `ports.ts` and `src/entry/` as entry; React
 `src/features/<feature>/{model,use-cases,api,components}` with `app/` as entry.
 A script in `scripts/` is only a wrapper of an entry module: no `def`, no `class`.
 Tests mirror modules one to one (Python `tests/<feature>/<layer>/test_x.py`, Go
-`x_test.go` beside `x.go`, .NET `XTests.cs` in the mirrored test project, React
-`X.test.tsx` beside `X.tsx`).
+`x_test.go` beside `x.go`, .NET `XTests.cs` in the mirrored test project, TypeScript
+`x.test.ts` beside `x.ts`, React `X.test.tsx` beside `X.tsx`).
 
 ## 1. Read what applies
 
-Read the `skills` section of `.omi/omi-setting.json`. For each app whose `stack` is `go`, `python` or `dotnet`, open
+Read the `skills` section of `.omi/omi-setting.json`. For each app whose `stack` is `go`, `python`, `dotnet` or `typescript`, open
 only that stack's reference: [go](references/go.md), [python](references/python.md),
-[dotnet](references/dotnet.md). No config, or the app's folders are missing: use `setup`
+[dotnet](references/dotnet.md), [typescript](references/typescript.md). No config, or the app's folders are missing: use `setup`
 (it writes the config and scaffolds the skeleton). Do not create the top folders by hand.
 
 The project's existing choices (router, ORM, logger, test style) win over the defaults in
@@ -101,7 +102,8 @@ the `database` skill covers those too.
 
 Tests mirror modules one to one: each test file tests one source module, at the
 mirrored path (Python `tests/<feature>/<layer>/test_x.py`; Go `x_test.go` beside
-`x.go`; .NET `XTests.cs` in the mirrored test project; React `X.test.tsx` beside
-`X.tsx`). Use-case tests pass fakes for the ports; entry tests go through a real HTTP
+`x.go`; .NET `XTests.cs` in the mirrored test project;
+TypeScript `x.test.ts` beside `x.ts`; React `X.test.tsx` beside `X.tsx`).
+Use-case tests pass fakes for the ports; entry tests go through a real HTTP
 test server. Adapter tests run against a real database when the project has one for
 tests. Run the stack's test command (reference) and read the output before saying done.

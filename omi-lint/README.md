@@ -1,7 +1,7 @@
 # omi-lint
 
 The rules of `omi-check` in their own plugin: layout, naming, architecture layers and database
-conventions for Go, Python, React, Next.js and .NET apps and PostgreSQL database projects,
+conventions for Go, Python, React, Next.js, .NET and TypeScript apps and PostgreSQL database projects,
 checked from `.omi/omi-setting.json` (`skills` section). `omi-skills` keeps thin wrappers of the
 old script names, so an existing `omi-check.py` call keeps working.
 
@@ -98,8 +98,8 @@ violations), `"ruled"` (the violations a `Ruling:` line explains, empty for `omi
 without a new violation. Its `"off"` names the groups that did not run: `architecture`, `proof`
 (no report) and `linters` (no touched app has a command); the text form prints `proof: off` and
 `linters: off`. `architecture`, when the settings turn it on, goes by the touched apps other than
-`database` ones: none, and it is in neither list; all of stack `plugin`, `python`, `go`, `react` or
-`nextjs`, and it ran; any other stack among them, and it is off (printed as `architecture: off`). `database` runs only when an app has a database, and `losses`, `tests` and `proof`
+`database` ones: none, and it is in neither list; all of stack `plugin`, `python`, `go`, `react`,
+`nextjs` or `typescript`, and it ran; any other stack among them, and it is off (printed as `architecture: off`). `database` runs only when an app has a database, and `losses`, `tests` and `proof`
 are in neither list when `allow` turns them or a part of them off. Without `--task` the JSON is
 exactly `new` and `baselined` (plus `"off"` when the architecture group is off). Uncommitted files
 are not judged: stderr carries `omi-lint: <n> uncommitted file(s) not checked: commit first`.

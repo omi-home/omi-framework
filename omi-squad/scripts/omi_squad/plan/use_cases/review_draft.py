@@ -1,12 +1,10 @@
 """review-draft <plan>: the script checks, then an independent reviewer on the plan's text, recorded on the board."""
-from ..domain.draft_request import finding_line, plain_findings, request, task_numbers, unreadable
+from ..domain.draft_request import LABEL, finding_line, plain_findings, request, task_numbers, unreadable
 from ..ports import Board, Ports
 from ...pipeline.domain.findings import new_findings
 from ...pipeline.domain.stops import Stop
 from ...shared.domain.errors import InfraError, SquadError
 from ...shared.domain.squad import Squad
-
-LABEL = "plan-review"
 
 
 def _chore_key(board: Board, repo: str) -> str:

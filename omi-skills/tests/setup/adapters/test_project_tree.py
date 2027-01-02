@@ -33,6 +33,7 @@ class ProjectTreeAdapter(unittest.TestCase):
         # Catches: a stack's feature glob that matches nothing, or a __pycache__ file counted as a feature.
         cases = [("python", "src/app/features/orders/service.py"), ("react", "src/features/orders/index.ts"),
                  ("nextjs", "features/orders/index.ts"), ("nextjs", "src/features/orders/index.ts"),
+                 ("typescript", "src/features/orders/domain/order.ts"),
                  ("dotnet", "Features/Orders/OrderService.cs"), ("dotnet", "src/Shop/Features/Orders/O.cs")]
         for stack, rel in cases:
             with tempfile.TemporaryDirectory() as t:

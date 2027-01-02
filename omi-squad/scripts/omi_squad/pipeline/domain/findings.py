@@ -18,11 +18,14 @@ _CLOSED_WORD = r"(?:fixed|closed|answered)"
 _CLOSED_START = re.compile(rf"^\s*[-*]*\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_AFTER = re.compile(rf"(?:[—–→(\[:]| - )\s*{_CLOSED_WORD}\b", re.I)
 _CLOSED_END = re.compile(
-    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\s*\))"
+    rf"(?:(?: — | – | - | → )\s*{_CLOSED_WORD}\b|\(\s*{_CLOSED_WORD}\s*\)"
+    rf"|\(\s*fixed\s+in\s+[0-9a-f]{{6,40}}\s*\))"
     r"[\s.!?,;:)*\]'\"]*$", re.I)
+_PARTLY = r"(?:not\s+fully|partly|partially)"
 _OPEN_END = re.compile(
-    rf"\b(?:(?:not\s+yet|not|never)\s+{_CLOSED_WORD}|still\s+open)\b[\s.!?,;:)*\]'\"]*$", re.I)
-_NOT_CLOSED = re.compile(r"\b(?:(?:not\s+yet|not|never)\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
+    rf"\b(?:(?:not\s+yet|not|never|{_PARTLY})\s+{_CLOSED_WORD}|still\s+open)\b[\s.!?,;:)*\]'\"]*$", re.I)
+_NOT_CLOSED = re.compile(
+    rf"\b(?:(?:not\s+yet|not|never|{_PARTLY})\s+(?:fixed|closed|answered)|still\s+open)\b", re.I)
 _CLOSED_LAST = re.compile(rf"\b{_CLOSED_WORD}[\s.!?,;:)*\]'\"]*$", re.I)
 
 

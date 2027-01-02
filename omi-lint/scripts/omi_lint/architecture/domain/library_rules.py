@@ -1,4 +1,4 @@
-"""Libraries a layer must not import, shared by the Go and web rules (pure)."""
+"""Libraries a layer must not import, shared by the Go, web and TypeScript API rules (pure)."""
 from .dependency import JS_IO_MODULES
 
 GO_IO_PACKAGES = (
@@ -10,6 +10,10 @@ GO_PURE_PACKAGES = ("net/url", "net/netip", "net/mail")
 
 WEB_HTTP_CLIENTS = ("axios", "ky", "got")
 WEB_UI_LIBRARIES = ("react", "react-dom", "next")
+TS_FRAMEWORKS = ("express", "fastify", "hono", "koa")
+TS_DATABASE_DRIVERS = (
+    "better-sqlite3", "drizzle-orm", "ioredis", "kysely", "mongodb", "mysql2", "pg", "postgres", "@prisma/client",
+)
 NODE_IO_MODULES = tuple(sorted(JS_IO_MODULES))
 
 

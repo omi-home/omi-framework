@@ -35,3 +35,5 @@ When `$OMI_QC_SCRATCH` is set, `docker` is the host's real Docker, with other pr
 
 When it is not set, there is no Docker. Check a criterion that needs it with a stand-in you write, and start its
 evidence with `not on real Docker:`. Needing Docker alone does not make a criterion `CANNOT_CHECK`.
+
+A throwaway workspace keeps quality_control_docker off: a quality control inside this one gets no Docker. Check a criterion about that setting with a stand-in for docker, and start its evidence with "not on real Docker:".

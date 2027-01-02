@@ -88,7 +88,7 @@ def _app_for(cfg, proj_path: str, repo: str | None = None):
 
 
 def _plan_app(cfg, proj_path: str):
-    """The go, react or nextjs app holding proj_path (longest path prefix), or None."""
+    """The app of a PLAN_STACKS stack holding proj_path (longest path prefix), or None."""
     best = None
     for app in cfg.apps:
         if app.stack in PLAN_STACKS and (app.path == "." or proj_path.startswith(app.path + "/")):

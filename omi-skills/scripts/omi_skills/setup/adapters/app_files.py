@@ -10,4 +10,5 @@ class AppFiles:
         return Path(path).read_text(encoding="utf-8-sig")
 
     def write(self, path, text: str) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(text, encoding="utf-8", newline="\n")

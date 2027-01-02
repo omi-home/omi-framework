@@ -388,6 +388,7 @@ class SkillLint(unittest.TestCase):
         for term in ("In a React or Next.js app `use-cases` call `api`, and `components` never do.",
                      "Python `domain/`, `use_cases/`, `adapters/`, `ports.py`",
                      "Go `domain/`, `usecase/`, `adapter/<technology>/`",
+                     "TypeScript `src/features/<feature>/{domain,use-cases,adapters}` and `ports.ts`",
                      "React and Next.js `features/<feature>/{model,use-cases,api,components}`",
                      "layer table in the task packet's Global Constraints",
                      "A flat path that the task's Files fixed is one `risk` that ends with",
@@ -455,6 +456,124 @@ class SkillLint(unittest.TestCase):
         for name in STACKS:
             with self.subTest(stack=name):
                 self.assertIn(f"`{name}`", doc)
+
+    def test_config_documents_the_typescript_stack(self):
+        # Catches: setup reference omitting the stack's row, layout, feature folders or Node test command.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].stack` |"))
+        self.assertIn("`typescript`", row)
+        layout = text.partition("## Layout (`layout`) and naming (`naming`)")[2].partition(
+            "## Architecture rules (`architecture`)")[0]
+        lines = layout.splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("- **`typescript`**"))
+        ts = " ".join(lines[start:start + 2])
+        for term in ("`src/features/<feature>/", "`src/shared/", "`src/entry/", "`*.config.*`", ".d.ts"):
+            self.assertIn(term, ts)
+        arch = " ".join(text.partition("## Architecture rules (`architecture`)")[2].partition(
+            "Linter configs")[0].split())
+        self.assertIn("`typescript` `src/features/<feature>`", arch)
+        node = next(line for line in text.splitlines() if line.startswith("| Node ("))
+        self.assertIn("`typescript`", node)
+
+    def test_config_documents_public_files_for_web_apps(self):
+        # Catches: the react and nextjs allowed paths omitting public/, which layout and naming leave alone.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        layout = text.partition("## Layout (`layout`) and naming (`naming`)")[2].partition(
+            "## Architecture rules (`architecture`)")[0]
+        blocks = layout.split("\n- **")
+        for stack in ("react", "nextjs"):
+            with self.subTest(stack=stack):
+                block = next(b for b in blocks if b.startswith(f"`{stack}`**"))
+                self.assertIn("`public/…` (any name)", block)
+
+    def test_config_documents_linter_config_stacks(self):
+        # Catches: the setup reference omitting a stack from the linter configs sentence.
+        text = (SKILLS / "setup/references/config.md").read_text(encoding="utf-8")
+        line = next(line for line in text.splitlines() if line.startswith("Linter configs"))
+        for stack in ("go", "react", "nextjs", "typescript"):
+            with self.subTest(stack=stack):
+                self.assertIn(f"`{stack}`", line)
+
+
+    def test_backend_names_the_typescript_reference(self):
+        # Catches: the backend skill teaching only Go, Python and .NET, so a TypeScript API is built flat.
+        text = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        desc = skill_meta(SKILLS / "backend").get("description", "")
+        self.assertIn("TypeScript", desc)
+        self.assertIn("TypeScript", text.partition("## 1. Read what applies")[0])
+        step1 = text.partition("## 1. Read what applies")[2].partition("## 2. Feature anatomy")[0]
+        self.assertIn("`typescript`", step1)
+        self.assertIn("[typescript](references/typescript.md)", step1)
+        ref = (SKILLS / "backend/references/typescript.md").read_text(encoding="utf-8")
+        for term in ("src/features/", "ports.ts", "src/entry/", "Hono", "npm test",
+                     "npx --no-install eslint .", "npx --no-install tsc --noEmit",
+                     "src/entry/http/errors.ts"):
+            with self.subTest(term=term):
+                self.assertIn(term, ref)
+        self.assertNotIn("shared/adapters/errors", ref)
+
+    def test_setup_offers_the_style_tokens_rule(self):
+        # Catches: setup never offering --tokens, so raw style values reach the gate unchecked.
+        setup = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8")
+        config = (SKILLS / "setup/references/config.md").read_text(encoding="utf-8")
+        command = "<omi-setup> lint --app <path> --tokens <file>"
+        for name, text in (("setup/SKILL.md", setup), ("config.md", config)):
+            with self.subTest(file=name):
+                self.assertIn("tokens file", text)
+                self.assertIn(command, text)
+                self.assertIn("`--tokens`", text)
+                self.assertIn("`tokens-ok: <reason>`", text)
+        step2 = setup.partition("## 2. Detect apps")[2].partition("## 3. Write the config")[0]
+        self.assertIn("`typescript`", step2)
+        self.assertIn("`tsconfig.json`", step2)
+        step4 = setup.partition("## 4. Skeleton")[2].partition("## 5. Baseline")[0]
+        self.assertIn("`typescript`", step4)
+        self.assertIn("`react` or `nextjs`", step4)
+        self.assertIn("stops the gate", step4)
+
+    def test_ui_design_names_the_tokens_file(self):
+        # Catches: components carrying raw colours, sizes and shadows instead of naming tokens.
+        text = (SKILLS / "ui-design/SKILL.md").read_text(encoding="utf-8")
+        section = text.partition("## Implementation")[2].partition("## Before delivering app UI")[0].lower()
+        for term in ("tokens file", "raw colours", "sizes", "shadows", "a new value"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
+    def test_plan_makes_the_tokens_file_the_first_task(self):
+        # Catches: a plan adding a UI without turning the style check on, or adding a token in a component.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        section = text.partition("## Tasks and steps")[2].partition("## Template")[0]
+        for term in ("tokens file", "first task", "`--tokens <file>`", "new token", "lists that file",
+                     "main session", "tokens: ok"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
+    def test_plan_orders_the_tokens_check_between_engineer_and_main_session(self):
+        # Catches: a plan letting the engineer write the settings file, or merging before the check runs.
+        section = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8").partition("## Tasks and steps")[2]
+        sentence = next(line for line in section.splitlines() if "--tokens <file>" in line)
+        for term in ("python3 /opt/omi/engineer/scripts/omi_setup.py lint --root /ws --app <path> --tokens <file>",
+                     "typescript@6", "scripts/check-tokens.mjs",
+                     "node scripts/check-tokens.mjs <source folder> <tokens file>",
+                     "main session", "settings file of an engineer is a copy"):
+            with self.subTest(term=term):
+                self.assertIn(term, sentence)
+
+    def test_setup_says_main_session_runs_the_tokens_command(self):
+        # Catches: an engineer running the style command and writing a copy of the settings file.
+        step4 = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8").partition("## 4. Skeleton")[2]
+        paragraph = step4.partition("- For a `react` or `nextjs` app")[2].partition("## 5. Baseline")[0]
+        self.assertIn("omi-squad", paragraph)
+        self.assertIn("main session", paragraph)
+
+    def test_backend_and_readme_name_typescript_tests_and_backend(self):
+        # Catches: backend section 5 omitting TypeScript beside-source tests, or README omitting the stack.
+        backend = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        section5 = backend.partition("## 5. Tests")[2]
+        self.assertIn("TypeScript `x.test.ts` beside `x.ts`", section5)
+        readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
+        row = next(line for line in readme.splitlines() if line.startswith("| `backend` |"))
+        self.assertIn("TypeScript", row)
 
 
 if __name__ == "__main__":

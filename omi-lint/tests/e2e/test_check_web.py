@@ -1,4 +1,4 @@
-"""omi-check on React and Next.js projects, end to end."""
+"""omi-check on React, Next.js and TypeScript API projects, end to end."""
 import tempfile
 import unittest
 
@@ -15,6 +15,15 @@ REACT = {
 }
 NEXT = {k: v for k, v in REACT.items() if "main.tsx" not in k and "App.tsx" not in k}
 NEXT["web/src/app/orders/page.tsx"] = 'import { x } from "@/features/orders/use-cases/list-orders";\n'
+
+O = "api/src/features/orders/"
+API = {
+    "api/src/entry/index.ts": 'import { Hono } from "hono";\nimport { db } from "@/features/orders/adapters/db.js";\n',
+    O + "domain/order.ts": "export type Order = { id: string };\n",
+    O + "ports.ts": 'import type { Order } from "./domain/order.js";\n',
+    O + "use-cases/create-order.ts": 'import type { Orders } from "../ports.js";\n',
+    O + "adapters/db.ts": 'import pg from "pg";\nimport type { Orders } from "../ports.js";\n',
+}
 
 
 class CheckWebE2E(unittest.TestCase):
@@ -39,6 +48,35 @@ class CheckWebE2E(unittest.TestCase):
         code, out = run_main(["--root", str(self.project("nextjs", files))])
         self.assertEqual(code, 1)
         self.assertIn("web/src/app/orders/page.tsx:1: [layers]", out)
+
+    def api(self, files):
+        return make_project(tempfile.mkdtemp(), {"apps": [{"path": "api", "stack": "typescript"}],
+                                                 "architecture": True}, files)
+
+    def test_typescript_api_clean(self):
+        code, out = run_main(["--root", str(self.api(API))])
+        self.assertEqual(code, 0, out)
+        self.assertIn("omi-check: OK", out)
+
+    def test_typescript_api_faults_exit_1(self):
+        files = {**API, O + "use-cases/create-order.ts": 'import { db } from "../adapters/db.js";\n',
+                 O + "domain/order.ts": 'import { readFileSync } from "node:fs";\n', O + "routes.ts": ""}
+        code, out = run_main(["--root", str(self.api(files))])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{O}use-cases/create-order.ts:1: [layers] orders/use-cases imports orders/adapters", out)
+        self.assertIn(f"{O}domain/order.ts:1: [layers] orders/domain imports fs (Node I/O)", out)
+        self.assertIn(f"{O}routes.ts: [flat]", out)
+        self.assertIn("omi-check: 3 new violation(s)", out)
+
+    def test_typescript_plan_with_a_flat_file_exits_1(self):
+        root = self.api(API)
+        plan = root / "plan.md"
+        plan.write_text("# Plan\n\n### Task 1: Alpha\n\n**Files:**\n"
+                        f"- Create: `{O}routes.ts`\n- Create: `{O}adapters/mail.ts`\n", encoding="utf-8")
+        code, out = run_main(["--root", str(root), "--plan", str(plan)])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.strip(), f"Task 1: {O}routes.ts: file outside a layer folder: flat → "
+                                      "move into orders/{domain,use-cases,adapters}/ or ports.ts")
 
     def test_architecture_off_prints_ok(self):
         files = {**REACT, F + "OrderList.tsx": ""}

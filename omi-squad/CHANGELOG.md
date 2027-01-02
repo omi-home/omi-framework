@@ -1,3 +1,21 @@
+## 0.33.0 (2027-01-02)
+
+### Features
+
+- detect and scaffold a TypeScript API
+
+### Fixes
+
+- no lost fix round after a usage limit, public/ free in plans
+- no engineer before a gate the review already passed
+- a usage limit at the review never costs a second engineer run
+- a draft review blocks no release
+- go on where a usage limit stopped the task
+
+### Other
+
+- state the proof request's infra-stop shortcut
+
 ## 0.32.0 (2027-01-01)
 
 ### Features

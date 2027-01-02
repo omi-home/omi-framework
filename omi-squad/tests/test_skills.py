@@ -271,6 +271,23 @@ class Skill(unittest.TestCase):
         for word in ("$OMI_QC_SCRATCH", "docker run --rm", "prune", "privileged", "`not on real Docker:`"):
             self.assertIn(word, section)
 
+    def test_quality_control_template_covers_throwaway_without_docker(self):
+        text = (PLUGIN / "templates" / "quality-control-engineer" / "AGENTS.md").read_text(encoding="utf-8")
+        section = text.partition("\n## Docker\n")[2].partition("\n## ")[0]
+        for words in ("A throwaway workspace keeps quality_control_docker off",
+                      "a quality control inside this one gets no Docker",
+                      "Check a criterion about that setting with a stand-in for docker",
+                      '"not on real Docker:"'):
+            self.assertIn(words, section)
+
+    def test_skill_sends_repeated_risks_to_review_feedback(self):
+        _, body = _split(SKILL.read_text(encoding="utf-8"))
+        row = next(line for line in body.splitlines() if "OMI-n findings" in line)
+        self.assertIn("risks again in <file>", row)
+        self.assertIn('"Two rounds in a row"', row)
+        self.assertIn("review-feedback", row)
+        self.assertIn("before writing the fix file", row)
+
     def test_quality_control_template_writes_rows_as_it_goes(self):
         # Catches: the QC agent writing its report only at the end, so a run cut off by its time limit keeps nothing,
         # or a time limit in the text that is not the one the squad applies.

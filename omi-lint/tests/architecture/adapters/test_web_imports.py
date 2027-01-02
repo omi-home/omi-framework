@@ -61,6 +61,97 @@ class FetchCalls(unittest.TestCase):
     def test_comment_lines_give_nothing(self):
         self.assertEqual(R.fetch_calls("// fetch(x)\n  /* fetch(x)\n * fetch(x)\n"), [])
 
+    def test_interface_method_signature_gives_nothing(self):
+        text = "export interface RateSource {\n  fetch(currency: string): Promise<Rate>;\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_interface_method_after_other_members_gives_nothing(self):
+        for prev in ("list(): Promise<Rate>", "list(): void", "list(): Rate[]"):
+            with self.subTest(prev=prev):
+                text = (f"export interface RateSource {{\n  {prev}\n"
+                        "  fetch(currency: string): Promise<Rate>\n}")
+                self.assertEqual(R.fetch_calls(text), [])
+
+    def test_comment_lines_above_method_give_nothing(self):
+        for above in ("/** The rate of today. */", "list(): void; // all rates."):
+            with self.subTest(above=above):
+                text = (f"export interface RateSource {{\n  {above}\n"
+                        "  fetch(currency: string): Promise<Rate>;\n}")
+                self.assertEqual(R.fetch_calls(text), [])
+
+    def test_ternary_await_fetch_is_a_call(self):
+        self.assertEqual(R.fetch_calls("ok ? await fetch(a) : null"), [1])
+
+    def test_ternary_fetch_variants_are_calls(self):
+        for text in ("queryFn: id ? () => fetch(url) : undefined",
+                     "ok ? cached || fetch(a) : null",
+                     "ok ? a : fetch(b)"):
+            with self.subTest(text=text):
+                self.assertEqual(R.fetch_calls(text), [1])
+
+    def test_ternary_fetch_after_comment_is_a_call(self):
+        self.assertEqual(R.fetch_calls("ok ? /* new */ fetch(a) : null"), [1])
+
+    def test_class_method_definition_gives_nothing(self):
+        text = "class RateSource {\n  async fetch(a: () => void,\n    b: string) {\n  }\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_await_fetch_assignment_is_a_call(self):
+        self.assertEqual(R.fetch_calls("const r = await fetch(url);"), [1])
+
+    def test_return_ternary_fetch_is_a_call(self):
+        self.assertEqual(R.fetch_calls("return ok ? fetch(a) : null;"), [1])
+
+    def test_multiline_ternary_fetch_reports_fetch_line(self):
+        self.assertEqual(R.fetch_calls("ok ?\n  fetch(a)\n  : null"), [2])
+
+    def test_fetch_in_if_block_is_a_call(self):
+        self.assertEqual(R.fetch_calls("if (ok) { fetch(a); }"), [1])
+
+    def test_line_start_fetch_with_then_is_a_call(self):
+        self.assertEqual(R.fetch_calls("fetch(url)\n  .then(x)"), [1])
+
+    def test_member_and_comment_fetch_are_no_calls(self):
+        self.assertEqual(R.fetch_calls("store.fetch(a)\n// fetch(a)"), [])
+
+    def test_unclosed_bracket_is_a_call(self):
+        self.assertEqual(R.fetch_calls("fetch(a"), [1])
+
+    def test_call_after_regex_quote_and_string_comment(self):
+        self.assertEqual(R.fetch_calls("const q = /'/;\nconst g = 'src/*';\nawait fetch(a);"), [3])
+
+    def test_call_after_jsx_apostrophe_and_string_comment(self):
+        text = "const t = <p>Don't</p>;\nconst g = 'src/*';\nawait fetch(a);"
+        self.assertEqual(R.fetch_calls(text), [3])
+
+    def test_two_calls_on_one_line_report_once(self):
+        self.assertEqual(R.fetch_calls("ok ? fetch(a) : fetch(b)"), [1])
+
+    def test_signature_and_call_on_one_line_report_once(self):
+        self.assertEqual(R.fetch_calls("interface A { fetch(a: string): P } const r = fetch(b);"), [1])
+
+    def test_operator_in_line_comment_above_member_gives_nothing(self):
+        text = "interface A {\n  a: string // or b |\n  fetch(a: string): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_close_bracket_in_member_string_gives_nothing(self):
+        text = "interface A {\n  fetch(a: ')'): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_call_after_url_string(self):
+        self.assertEqual(R.fetch_calls("x('http://a'); fetch(b)"), [1])
+
+    def test_signature_after_bogus_quotes_gives_nothing(self):
+        text = "const q = /'/;\nconst g = 'src/*';\ninterface A {\n  fetch(a: string): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_fetch_in_mid_line_comment_is_reported(self):
+        self.assertEqual(R.fetch_calls("x(); /* fetch(a) */"), [1])
+
+    def test_blanked_bracket_is_a_call(self):
+        text = "const r = /https?:\\/\\//.test(u) ? await fetch(u) : null;\nif (r) {\n}"
+        self.assertEqual(R.fetch_calls(text), [1])
+
 
 class Aliases(unittest.TestCase):
     def test_reads_tsconfig(self):

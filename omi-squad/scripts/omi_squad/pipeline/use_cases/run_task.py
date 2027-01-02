@@ -14,7 +14,7 @@ from .gate import gate
 from .review import write, review
 from ..domain.findings import _numbered
 from ..domain.lint_result import names_path, unproven
-from ..domain.stops import UNCOUNTED, WAIT_FOR_MAIN, Stop, infra_resume, locked_stop
+from ..domain.stops import UNCOUNTED, WAIT_FOR_MAIN, Stop, infra_resume, locked_stop, start_after_quota
 from ..ports import Ports
 from ...agents.domain.report import Outcome, parse_report
 from ...shared.domain.errors import InfraError, SquadError
@@ -82,7 +82,8 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
 
 
 def _forget_proof_nudge(p: Ports, key: str) -> None:
-    """The engineer never ran: the task keeps its one request for proof."""
+    """The proof round never ran or was cut off uncounted: the mark is cleared so the task can be asked
+    again — the start that hands the round out re-marks it asked instead."""
     state = p.state.load(key)
     state.pop("proof_nudged", None)
     p.state.save(key, state)
@@ -153,6 +154,7 @@ def _max_attempts(key: str, attempts: int, limit: int) -> Stop:
 
 def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     """Record the stop; one where main must act parks the item at stage `waiting`, remembering where it was.
+    A `quota` stop remembers the stage too, for the next `run`, and is not parked.
     A parked `infra` stop names the command that resumes the task once its cause is fixed."""
     state = p.state.load(key)
     state["last_stop"] = stop.kind
@@ -160,11 +162,11 @@ def _stop(p: Ports, sq: Squad, key: str, stop: Stop) -> Stop:
     started = bool(p.runs.names(key, "run-*.json"))
     # an infra stop before any run is freed back to ready by `_safe`: no park, no stale stage_before_wait
     parks = stop.kind in WAIT_FOR_MAIN and (started or stop.kind != "infra")
-    stage = p.board.show(key)["stage"] if parks else None
+    stage = p.board.show(key)["stage"] if parks or stop.kind == "quota" else None
     if stage and stage != "waiting":   # a stop of a still-waiting item (max_attempts in `fix`) keeps the first
         state["stage_before_wait"] = stage
     p.state.save(key, state)
-    if stage and stage != "waiting":
+    if parks and stage and stage != "waiting":
         p.board.move_stage(key, "waiting")
     if stop.kind == "infra" and parks:
         stop = Stop(stop.key, stop.kind,
@@ -182,11 +184,46 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
     return Stop(key, "scope", f"{', '.join(outside)}; engineer's reason: {reason}")
 
 
+def _go_on_after_quota(p: Ports, key: str) -> str | None:
+    """The `start` of a `run` after a usage limit, with the item locked and that stop forgotten; None: from the
+    start. A `fix` whose round file is gone also starts from the start. A lock conflict raises before anything
+    changes, as in a dispatch."""
+    state = p.state.load(key)
+    report = parse_report(p.runs.read(key, "report.md") or "")
+    start = start_after_quota(state, report["status"] == "DONE")
+    if start == "fix" and not p.runs.exists(key, state["round_file"]):
+        start = None
+    if start:
+        p.board.lock(key)
+        state["last_stop"] = None
+        p.state.save(key, state)
+    return start
+
+
 def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: str | None = None,
              model: str | None = None, effort: str | None = None, message_file: str | None = None,
              retry: bool = False, gate_result: tuple | None = None) -> Stop:
     if start == "dispatch" and p.board.show(key)["stage"] in RESCUE_STAGES:
         start = "recover"   # a dispatch resets the branch, dropping what the killed command left unpushed
+    after_quota = _go_on_after_quota(p, key) if start == "dispatch" else None
+    if after_quota:
+        start = after_quota
+        if start == "fix":
+            message_file = f"/runs/{key}/{p.state.load(key)['round_file']}"
+    if (start == "fix" and message_file and PurePath(message_file).name == "proof-nudge.md") \
+            or (start == "recover" and p.state.load(key).get("last_stop") == "infra"
+                and p.state.load(key).get("round_file") == "proof-nudge.md"):
+        # The proof request goes out again (a usage limit stopped its round) or the `gate` an infra stop
+        # named resumes it: the task keeps its one request, as `_nudge_proof` promises.
+        # shortcut: an infra stop before the engineer started also counts as asked, tell them apart when it turns up in practice
+        state = p.state.load(key)
+        state["proof_nudged"] = True
+        p.state.save(key, state)
+    # No engineer runs at this start: `run --profile` holds for its next counted round, and the later ones prefer it.
+    named = profile if after_quota == "gate" else None
+    # A quota stop at `review` passed the gate already: no engineer runs on the way back to it, also not
+    # for a proof or a lint return; the stages `gate` and `fixing`, and a gate failure's fix rounds, keep both.
+    from_review = after_quota == "gate" and p.state.load(key).get("stage_before_wait") == "review"
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     returns_before = p.state.load(key).get("lint_returns", 0)
@@ -231,13 +268,13 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         stop = None   # manual `gate` already ran it: no dispatch, no second gate
     elif start == "fix":
         # Answering a question is not a failed round; fixing findings is. A killed counted round already paid.
-        # An infra stop's named `fix` reruns the same round: use the count it was parked with, so an
-        # answered (free) round costs no attempt and a counted round is not charged twice. A rescued
-        # round is never counted, whatever the parked round was.
+        # An infra stop's named `fix`, or a `run` after a quota stop, reruns the same round: use its saved
+        # count, so an answered (free) round costs no attempt and a counted round is not charged twice. A
+        # rescued round is never counted, whatever the parked round was.
         state = p.state.load(key)
         counted = not rescuing and state.get("last_stop") not in ("needs_decision", "blocked", "locked")
-        if not rescuing and state.get("last_stop") == "infra" and message_file \
-                and PurePath(message_file).name == state.get("round_file"):
+        if after_quota or (not rescuing and state.get("last_stop") == "infra" and message_file
+                           and PurePath(message_file).name == state.get("round_file")):
             counted = state.get("round_counted", counted)
         stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message_file, count=counted,
                                                           profile=profile),
@@ -272,14 +309,17 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         elif start == "gate" and gate_result is not None:
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
+        elif from_review:
+            ok, text, outside, stop = gate(p, sq, key)   # the gate passed already: no engineer before it
         else:
-            asked = profile if start == "recover" else None
+            asked = profile if start == "recover" else named
             stop = _nudge_proof(p, sq, key, asked) \
                 or return_lint_use.return_lint(p, sq, key, _nudge_no_report, profile=asked)
             if stop:
                 return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
         gated = False
+        from_review = False
         if not ok:
             if stop is not None and stop.kind == "uncollected":
                 return done(stop)
@@ -299,7 +339,9 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                     return done(_scope_stop(p, key, rest))
                 continue
             message = write(p, key, _numbered(_names(p, key), "gate-fail"), text)
-            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message), counted=True)
+            stop = _nudge_no_report(p, sq, key, fix_round_use.fix_round(p, sq, key, message, profile=named),
+                                    counted=True)
+            named = None
             if stop:
                 return done(stop)
             continue
@@ -318,8 +360,10 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
             return done(merged)
         stop = _nudge_no_report(p, sq, key,
                                 fix_round_use.fix_round(p, sq, key, write(p, key, _numbered(_names(p, key), "conflict"),
-                                                                           result["detail"])),
+                                                                           result["detail"]),
+                                                        profile=named),
                                 counted=True)
+        named = None
         if stop:
             return done(stop)
 

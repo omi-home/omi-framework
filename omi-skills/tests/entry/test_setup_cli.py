@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from helpers import LINT_SCRIPTS, SCRIPTS, make_project
+from helpers import LINT_SCRIPTS, PLUGIN, SCRIPTS, make_project
 
 sys.path.insert(0, str(SCRIPTS))
 import omi_skills.entry.setup_cli as setup_cli  # noqa: E402
@@ -202,6 +202,7 @@ class SetupCli(unittest.TestCase):
         text = " ".join(buf.getvalue().split())
         stack_help = text.rsplit("--stack STACK", 1)[1].split("--name", 1)[0]
         self.assertIn("go", stack_help)
+        self.assertIn("typescript", stack_help)
         self.assertNotIn("plugin", stack_help)
 
     def test_scaffold_cli(self):
@@ -214,6 +215,14 @@ class SetupCli(unittest.TestCase):
         code, err = run(["scaffold", "--root", str(self.tmp), "--app", "fw", "--stack", "plugin"])
         self.assertEqual(code, 1)
         self.assertIn("has no scaffold", err)
+
+    def test_scaffold_typescript_cli(self):
+        # Catches: the CLI not accepting the TypeScript API stack or copying its skeleton.
+        code, out = run(["scaffold", "--root", str(self.tmp), "--app", "api", "--stack", "typescript"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("created api/src/entry/index.ts", out)
+        self.assertTrue((self.tmp / "api/src/features/.gitkeep").is_file())
+        self.assertTrue((self.tmp / "api/src/shared/.gitkeep").is_file())
 
     def test_lint_prints_the_block_for_an_own_go_config(self):
         config = {"apps": [{"path": "api", "stack": "go"}], "architecture": True}
@@ -263,6 +272,27 @@ class SetupCli(unittest.TestCase):
         off = make_project(self.tmp / "off", {"apps": [{"path": "web", "stack": "react"}]}, {"web/package.json": "{}\n"})
         self.assertEqual(run(["lint", "--root", str(off), "--app", "web"])[0], 1)
         self.assertFalse((off / "web/eslint.omi.mjs").exists())
+
+    def test_lint_with_tokens_writes_only_the_style_check(self):
+        # Catches: --tokens not wired; ESLint files written too; a missing `scripts/`; architecture needed.
+        root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "react"}]}, {"web/src/styles/tokens.css": ""})
+        argv = ["lint", "--root", str(root), "--app", "web", "--tokens"]
+        command = "node scripts/check-tokens.mjs src src/styles/tokens.css"
+        hint = "install if missing: npm install --save-dev typescript@6\n"
+        self.assertEqual(run([*argv, "src/styles/tokens.css"]),
+                         (0, f"created web/scripts/check-tokens.mjs\nadded {command} to lint of web\n{hint}"))
+        self.assertEqual((root / "web/scripts/check-tokens.mjs").read_bytes(),
+                         (PLUGIN / "templates/style/check-tokens.mjs").read_bytes())
+        self.assertEqual(run([*argv, "src/styles/tokens.css"]), (0, hint))
+        self.assertEqual(json.loads((root / ".omi/omi-setting.json").read_text(encoding="utf-8"))["skills"]["apps"],
+                         [{"path": "web", "stack": "react", "lint": [command]}])
+        self.assertEqual({p.name for p in (root / "web").iterdir()}, {"src", "scripts"})
+        for tokens, message in (("src/no.css", "no such tokens file: web/src/no.css"),
+                                ("src", "no such tokens file: web/src"),
+                                ("", "no such tokens file: web"),
+                                ("../x.css", "--tokens must be a file inside the app")):
+            with self.subTest(tokens=tokens):
+                self.assertEqual(run([*argv, tokens]), (1, f"omi-setup: {message}\n"))
 
 
 if __name__ == "__main__":

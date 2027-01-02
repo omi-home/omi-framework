@@ -52,6 +52,11 @@ class TaskSize(unittest.TestCase):
             "pkg/docs/a.md", "docs/b.md"]
         self.assertEqual(size_warnings(_plan(files, _rules(2))), [])
 
+    def test_three_modules_and_their_three_test_ts_files_have_no_warning(self):
+        files = [f"pkg/{name}.ts" for name in ("a", "b", "c")] + [
+            f"pkg/{name}.test.ts" for name in ("a", "b", "c")]
+        self.assertEqual(size_warnings(_plan(files, _rules(2))), [])
+
     def test_rules_count_star_numbered_and_table_rows_without_header_or_separator(self):
         table = ["| name | meaning |", "|---|---|", "| one | first |", "| two | second |", "| three | third |"]
         interfaces = ["* `a()`", "  - `b()`", "  1. `c()`", *_rules(6), *table]

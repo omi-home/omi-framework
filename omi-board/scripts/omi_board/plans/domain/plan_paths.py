@@ -3,6 +3,7 @@ names a test file. (Existence is the use case's check, against the repo and earl
 import re
 
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
+_TEST_NAME = re.compile(r"(?:\.(?:test|spec)\.[cm]?[jt]sx?|_test\.go|Tests\.cs)$")
 
 
 def path_error(path: str) -> str | None:
@@ -18,4 +19,17 @@ def path_error(path: str) -> str | None:
 
 def is_test(path: str) -> bool:
     parts = path.split("/")
-    return "tests" in parts[:-1] or parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
+    return ("tests" in parts[:-1] or parts[-1].startswith("test_")
+            or parts[-1].endswith("_test.py") or bool(_TEST_NAME.search(parts[-1])))
+
+
+def own_folder(path: str, repo: str) -> str | None:
+    """`path` without the repo's own folder at its start: the whole `repo` path (a nested repo, from the
+    workspace) first, else its last part; None when neither is the first part of `path`."""
+    if repo and path.startswith(repo.rstrip("/") + "/"):
+        rest = path[len(repo.rstrip("/")) + 1:]
+        if rest:
+            return rest
+    first, sep, rest = path.partition("/")
+    name = repo.rstrip("/").split("/")[-1]
+    return rest if sep and rest and name and first == name else None

@@ -11,6 +11,7 @@ FILES = {
     "go": {".golangci.yml": "version: \"2\"\n# c\nlinters:\n  enable:\n    - depguard\n"
            "  # database/sql\n  files: [\"**/internal/*/domain/**\", \"**/internal/*/usecase/**\"]\n"},
     "react": {"eslint.omi.mjs": "export default [];\n", "eslint.config.mjs": "import omi from './eslint.omi.mjs';\n"},
+    "typescript": {"eslint.omi.mjs": "export default [];\n", "eslint.config.mjs": "import omi from './ts.omi.mjs';\n"},
 }
 
 
@@ -110,6 +111,29 @@ class WriteLint(unittest.TestCase):
         self.assertEqual(disk, before)
         self.assertNotIn("...omi", "\n".join(lines))  # the config already holds the import
 
+    def test_new_typescript_app_gets_both_files_command_and_install_line(self):
+        # Catches: the API stack missing its linter configs, lint command or install hint.
+        disk, settings = {}, FakeSettings([{"path": "api", "stack": "typescript"}])
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(set(disk), {"/p/api/eslint.omi.mjs", "/p/api/eslint.config.mjs"})
+        self.assertEqual(disk["/p/api/eslint.omi.mjs"], FILES["typescript"]["eslint.omi.mjs"])
+        self.assertEqual(disk["/p/api/eslint.config.mjs"], FILES["typescript"]["eslint.config.mjs"])
+        self.assertEqual(settings.data["skills"]["apps"][0]["lint"], ["npx --no-install eslint ."])
+        self.assertIn("added npx --no-install eslint . to lint of api", lines)
+        self.assertIn("install if missing: npm install --save-dev eslint @eslint/js typescript-eslint", lines)
+
+    def test_own_typescript_eslint_config_gets_only_the_omi_file_and_two_lines(self):
+        # Catches: an existing ESLint config overwritten, or the import/spread lines omitted.
+        disk = {"/p/api/eslint.config.mjs": "export default [];\n"}
+        settings = FakeSettings([{"path": "api", "stack": "typescript"}])
+        lines = write_lint(ROOT, "api", FakeTemplates(disk), FakeFiles(disk), settings)
+        self.assertEqual(disk["/p/api/eslint.config.mjs"], "export default [];\n")
+        self.assertEqual(set(disk), {"/p/api/eslint.config.mjs", "/p/api/eslint.omi.mjs"})
+        self.assertEqual(disk["/p/api/eslint.omi.mjs"], FILES["typescript"]["eslint.omi.mjs"])
+        self.assertEqual(lines[:3], ["created api/eslint.omi.mjs", "kept api/eslint.config.mjs",
+                                     'add to api/eslint.config.mjs: import omi from "./eslint.omi.mjs";'])
+        self.assertEqual(lines[3], "and spread the array into the exported config, last: ...omi")
+
     def test_command_in_verify_is_moved_to_lint(self):
         # Catches: the linter running twice, a second run duplicating it, or the entry's paths lost.
         command = "golangci-lint run ./..."
@@ -182,7 +206,7 @@ class WriteLint(unittest.TestCase):
 
     def test_stack_without_linter_and_unknown_app_are_errors(self):
         settings = FakeSettings([{"path": "api", "stack": "python"}])
-        with self.assertRaisesRegex(ValueError, "python"):
+        with self.assertRaisesRegex(ValueError, "stack python has no linter config \\(go, react, nextjs and typescript have\\)"):
             write_lint(ROOT, "api", FakeTemplates({}), FakeFiles({}), settings)
         with self.assertRaisesRegex(ValueError, "no app"):
             write_lint(ROOT, "nope", FakeTemplates({}), FakeFiles({}), settings)

@@ -1,3 +1,11 @@
+## 0.31.1 (2027-01-02)
+
+### Fixes
+
+- trust the first part of a plan path the repo holds
+- a usage limit at the review never costs a second engineer run
+- refuse plan paths that start with the repo's own folder
+
 ## 0.31.0 (2027-01-01)
 
 ### Features

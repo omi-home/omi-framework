@@ -75,6 +75,50 @@ class FileRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["react"], "src/proxy.test.ts", set())],
                          [("layout", "web/src/proxy.test.ts")])
 
+    def test_web_public_folder_is_free(self):
+        for stack in ("react", "nextjs"):
+            app = App(path="web", stack=stack)
+            for rel in ("public/sw.js", "public/vendor/Some_File.js"):
+                self.assertEqual(path_violations(app, STACKS[stack], rel, set()), [], (stack, rel))
+            self.assertEqual(
+                [(v.rule, v.path) for v in path_violations(app, STACKS[stack], "src/public/a.js", set())],
+                [("layout", "web/src/public/a.js")],
+                stack,
+            )
+
+    def test_typescript_allowed_paths(self):
+        app = App(path="api", stack="typescript")
+        for rel in ("src/features/orders/domain/order.ts", "src/shared/adapters/database.ts",
+                    "src/entry/index.ts", "vitest.config.ts", "worker-configuration.d.ts",
+                    "src/vite-env.d.ts"):
+            self.assertEqual(path_violations(app, STACKS["typescript"], rel, set()), [], rel)
+
+    def test_typescript_outside_layout(self):
+        app = App(path="api", stack="typescript")
+        fix = "move into src/features/<feature>/, src/shared/ or src/entry/"
+        for rel in ("src/index.ts", "src/routes/orders.ts", "lib/x.ts"):
+            self.assertEqual(
+                [(v.rule, v.path, v.fix) for v in path_violations(app, STACKS["typescript"], rel, set())],
+                [("layout", f"api/{rel}", fix)], rel)
+
+    def test_typescript_folder_naming(self):
+        app = App(path="api", stack="typescript")
+        self.assertEqual(
+            [(v.rule, v.path, v.fix) for v in path_violations(app, STACKS["typescript"],
+                                                              "src/features/Orders/domain/order.ts", set())],
+            [("naming", "api/src/features/Orders", "rename to orders")])
+
+    def test_typescript_file_naming(self):
+        app = App(path="api", stack="typescript")
+        self.assertEqual(
+            [(v.rule, v.path, v.fix) for v in path_violations(app, STACKS["typescript"],
+                                                              "src/features/orders/domain/Order.ts", set())],
+            [("naming", "api/src/features/orders/domain/Order.ts", "rename to order.ts")])
+
+    def test_typescript_tests_are_free(self):
+        app = App(path="api", stack="typescript")
+        self.assertEqual(path_violations(app, STACKS["typescript"], "tests/helpers/db.ts", set()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

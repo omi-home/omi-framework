@@ -20,6 +20,13 @@ class AppFilesAdapter(unittest.TestCase):
             self.assertEqual((files.present(path), files.read(path)), (True, "a\nb\n"))
             self.assertEqual(path.read_bytes(), b"a\nb\n")
 
+    def test_write_makes_the_parent_folder(self):
+        # Catches: a script written into an app that has no `scripts/` yet.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "web/scripts/x.mjs"
+            AppFiles().write(path, "a\n")
+            self.assertEqual(path.read_bytes(), b"a\n")
+
 
 if __name__ == "__main__":
     unittest.main()
