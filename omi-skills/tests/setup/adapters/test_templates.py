@@ -23,7 +23,7 @@ class TemplatesAdapter(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_every_stack_has_a_template(self):
-        self.assertEqual({p.name for p in TEMPLATES.iterdir()} - {"lint"}, set(STACKS) - set(NO_SCAFFOLD))
+        self.assertEqual({p.name for p in TEMPLATES.iterdir()} - {"lint", "style"}, set(STACKS) - set(NO_SCAFFOLD))
         self.assertEqual({p.name for p in (TEMPLATES / "database").iterdir()}, {"postgres"})
 
     def test_directory_rejects_unknown_stacks_and_engines(self):
@@ -55,6 +55,9 @@ class TemplatesAdapter(unittest.TestCase):
         self.assertEqual(set(self.templates.lint("react")), {"eslint.omi.mjs", "eslint.config.mjs"})
         self.assertEqual(set(self.templates.lint("nextjs")), {"eslint.omi.mjs", "eslint.config.mjs"})
         self.assertEqual(set(self.templates.lint("typescript")), {"eslint.omi.mjs", "eslint.config.mjs"})
+
+    def test_style_gives_the_script(self):
+        self.assertEqual(self.templates.style(), (TEMPLATES / "style/check-tokens.mjs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

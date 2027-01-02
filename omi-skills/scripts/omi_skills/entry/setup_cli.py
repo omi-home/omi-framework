@@ -18,6 +18,7 @@ from omi_skills.setup.use_cases.scaffold import scaffold
 from omi_skills.setup.use_cases.write_field_feedback import write_field_feedback
 from omi_skills.setup.use_cases.write_lint import write_lint
 from omi_skills.setup.use_cases.write_skills import repo_root_error, write_skills
+from omi_skills.setup.use_cases.write_style_check import write_style_check
 from omi_skills.shared.domain.config import SETTINGS_PATH
 from omi_skills.shared.domain.stacks import NO_SCAFFOLD, STACKS
 
@@ -56,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--write", action="store_true", help=f"detect: add the skills section to {SETTINGS_PATH}, or fill in one that has no apps")
     p.add_argument("--apply", nargs="+", metavar="ID", help="isolation: plugin ids or skill names to turn off")
     p.add_argument("--app", help="scaffold, lint: app path, relative to the root")
+    p.add_argument("--tokens", metavar="FILE", help="lint: write only the style check; FILE, inside the app, is the home of its raw style values")
     p.add_argument("--stack", help="scaffold: " + " | ".join(s for s in STACKS if s not in NO_SCAFFOLD))
     p.add_argument("--name", help="scaffold: name for {{name}} (default: the app folder's name)")
     p.add_argument("--database", help="scaffold: postgres, for stack database")
@@ -90,7 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.app:
             p.error("lint needs --app")
         try:
-            lines = write_lint(root, args.app, templates, AppFiles(), settings)
+            if args.tokens is None:
+                lines = write_lint(root, args.app, templates, AppFiles(), settings)
+            else:
+                lines = write_style_check(root, args.app, args.tokens, templates, AppFiles(), settings)
         except ValueError as e:
             print(f"omi-setup: {e}", file=sys.stderr)
             return 1

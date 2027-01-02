@@ -48,3 +48,7 @@ class Templates:
         """File name -> text of the stack's linter config templates."""
         folder = TEMPLATES / "lint" / stack
         return {f.name: f.read_text(encoding="utf-8") for f in sorted(folder.iterdir()) if f.is_file()}
+
+    def style(self) -> str:
+        """The text of the style check script."""
+        return (TEMPLATES / "style" / "check-tokens.mjs").read_text(encoding="utf-8")

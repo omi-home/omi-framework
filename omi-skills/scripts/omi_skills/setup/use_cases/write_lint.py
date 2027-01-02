@@ -9,7 +9,7 @@ def _is_command(entry, command: str) -> bool:
     return entry == command or (isinstance(entry, dict) and entry.get("run") == command)
 
 
-def _add_lint(app: dict, command: str) -> str | None:
+def add_lint(app: dict, command: str) -> str | None:
     """Put `command` in the app's `lint`, taking it out of `verify`; return the line to print, or None."""
     lint = app.setdefault("lint", [])
     listed = any(_is_command(e, command) for e in lint)
@@ -24,6 +24,16 @@ def _add_lint(app: dict, command: str) -> str | None:
     if moved:
         return f"moved {command} from verify to lint"
     return None if listed else f"added {command} to lint"
+
+
+def find_app(data: dict, app_path: str) -> tuple[str, dict]:
+    """The app's path in the settings' form, and its entry in the skills config."""
+    path = app_path.replace("\\", "/").removeprefix("./").strip("/") or "."
+    apps = (data.get("skills") or {}).get("apps") or []
+    app = next((a for a in apps if (str(a.get("path", "")).removeprefix("./").strip("/") or ".") == path), None)
+    if app is None:
+        raise ValueError(f"no app '{path}' in the skills config")
+    return path, app
 
 
 def _legacy_eslint(folder, files) -> str | None:
@@ -43,12 +53,8 @@ def _legacy_eslint(folder, files) -> str | None:
 def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
                settings: SettingsFile) -> list[str]:
     """Write what the app lacks, add the lint command once; return the lines to print."""
-    path = app_path.replace("\\", "/").removeprefix("./").strip("/") or "."
     data = settings.read(root) or {}
-    apps = (data.get("skills") or {}).get("apps") or []
-    app = next((a for a in apps if (str(a.get("path", "")).removeprefix("./").strip("/") or ".") == path), None)
-    if app is None:
-        raise ValueError(f"no app '{path}' in the skills config")
+    path, app = find_app(data, app_path)
     if "layers" in app:
         raise ValueError(f"app '{path}' declares its own layers; the template is for the feature layout")
     if data["skills"].get("architecture") is not True:
@@ -83,7 +89,7 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
         elif OMI_ESLINT not in files.read(folder / own):
             lines.append(f'add to {shown}: {IMPORT_LINE}')
             lines.append("and spread the array into the exported config, last: ...omi")
-    change = _add_lint(app, LINT_COMMANDS[stack])
+    change = add_lint(app, LINT_COMMANDS[stack])
     if change:
         settings.save(root, data)
         lines.append(f"{change} of {path}")
