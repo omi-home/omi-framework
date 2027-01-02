@@ -1,3 +1,27 @@
+## 0.25.0 (2027-01-02)
+
+### Features
+
+- a style check for web apps with a tokens file
+- ESLint rules for a TypeScript API
+- detect and scaffold a TypeScript API
+
+### Fixes
+
+- keep a backend beside a tools package.json
+- a root of tools is no app, tests are free in the ESLint rules
+- name typescript@6 in the style check's install lines
+- no lost fix round after a usage limit, public/ free in plans
+- refuse only the entry folder in TypeScript ESLint rules
+- refuse relative ports and entry imports in TypeScript ESLint rules
+- keep next and react stacks with workspace files
+
+### Other
+
+- assert no below-scan without a package.json
+- scan below only folders with a package.json
+- tokens file and the TypeScript backend
+
 ## 0.24.0 (2027-01-01)
 
 ### Features
