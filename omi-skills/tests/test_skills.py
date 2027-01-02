@@ -474,6 +474,17 @@ class SkillLint(unittest.TestCase):
         node = next(line for line in text.splitlines() if line.startswith("| Node ("))
         self.assertIn("`typescript`", node)
 
+    def test_config_documents_public_files_for_web_apps(self):
+        # Catches: the react and nextjs allowed paths omitting public/, which layout and naming leave alone.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        layout = text.partition("## Layout (`layout`) and naming (`naming`)")[2].partition(
+            "## Architecture rules (`architecture`)")[0]
+        blocks = layout.split("\n- **")
+        for stack in ("react", "nextjs"):
+            with self.subTest(stack=stack):
+                block = next(b for b in blocks if b.startswith(f"`{stack}`**"))
+                self.assertIn("`public/…` (any name)", block)
+
     def test_config_documents_linter_config_stacks(self):
         # Catches: the setup reference omitting a stack from the linter configs sentence.
         text = (SKILLS / "setup/references/config.md").read_text(encoding="utf-8")

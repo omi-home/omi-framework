@@ -947,6 +947,7 @@ class AfterQuota(PipelineBase):
         for counted in (True, False):
             with self.subTest(counted=counted):
                 self._quota_state("fixing", round_file="fix-1.md", round_counted=counted, attempts=0)
+                (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
                 stop, rounds, saved = self._run(resumed=Outcome("ok", ""))
                 self.assertEqual((stop.detail, rounds, saved), ("gate reached", [("/runs/OMI-2/fix-1.md", None)], None))
                 self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], int(counted))
@@ -954,8 +955,31 @@ class AfterQuota(PipelineBase):
     def test_named_profile_runs_the_round_given_again(self):
         # Catches: `run --profile` ignored in the round given again.
         self._quota_state("fixing", round_file="fix-1.md", round_counted=False)
+        (self.fake.runs("OMI-2") / "fix-1.md").write_text("try again\n", encoding="utf-8")
         _, rounds, _ = self._run(profile="engineer")
         self.assertEqual(rounds, [("/runs/OMI-2/fix-1.md", "engineer")])
+
+    def test_fix_round_with_its_file_gone_starts_over(self):
+        # Catches: the next `run` resuming the engineer on a missing fix message that names the file.
+        self._quota_state("fixing", round_file="fix-1.md", round_counted=True, attempts=0)
+        seen = []
+        ports = self.ports()
+
+        class Agents:
+            def __getattr__(self, name):
+                return getattr(ports.agents, name)
+
+            def dispatch(self, key, profile, model, effort):
+                seen.append(("dispatch", key))
+                return Outcome("infra", "stop here")
+
+            def resume(self, key, message_file, profile=None, prefer=None):
+                seen.append(("resume", message_file))
+                return Outcome("infra", "resumed")
+
+        stop = run_task(dataclasses.replace(ports, agents=Agents()), self.sq, "OMI-2")
+        self.assertEqual(seen, [("dispatch", "OMI-2")])
+        self.assertEqual((stop.kind, stop.detail), ("infra", "stop here"))
 
     def test_named_profile_is_forced_on_the_first_round_after_the_gate_only(self):
         # Catches: `run --profile` ignored when the run goes on at the gate, or forced on every later round, so a

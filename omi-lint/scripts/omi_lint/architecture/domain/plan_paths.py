@@ -28,6 +28,8 @@ def path_finding(stack: str, rel: str, exists: Callable[[str], bool],
     `no_test` is true when the plan's bullet says `(no test: <reason>)`.
     `layers` is the app's declared table: `flat` comes from it, and a created source in any
     listed layer needs its `_test.go` as in the feature layout."""
+    if stack in ("react", "nextjs") and rel.startswith("public/"):
+        return None
     if stack == "go":
         fix = go_declared_flat_fix(layers, rel) if layers is not None else go_flat_fix(rel)
         sources = go_test_sources(rel)

@@ -186,10 +186,13 @@ def _scope_stop(p: Ports, key: str, outside: list[str]) -> Stop:
 
 def _go_on_after_quota(p: Ports, key: str) -> str | None:
     """The `start` of a `run` after a usage limit, with the item locked and that stop forgotten; None: from the
-    start. A lock conflict raises before anything changes, as in a dispatch."""
+    start. A `fix` whose round file is gone also starts from the start. A lock conflict raises before anything
+    changes, as in a dispatch."""
     state = p.state.load(key)
     report = parse_report(p.runs.read(key, "report.md") or "")
     start = start_after_quota(state, report["status"] == "DONE")
+    if start == "fix" and not p.runs.exists(key, state["round_file"]):
+        start = None
     if start:
         p.board.lock(key)
         state["last_stop"] = None

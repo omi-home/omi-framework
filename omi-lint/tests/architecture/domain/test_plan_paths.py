@@ -98,5 +98,13 @@ class PathFinding(unittest.TestCase):
                          "module without its mirrored test (expected app/internal/orders/usecase/a_test.go): mirror")
         self.assertIn("- Create: app/internal/orders/usecase/a_test.go", fix)
 
+    def test_web_public_files_have_no_finding(self):
+        # Catches: a planned file under public/ refused by the mirror rule, though the web checks skip it.
+        for stack in ("react", "nextjs"):
+            with self.subTest(stack=stack):
+                self.assertIsNone(path_finding(stack, "public/a.test.js", NONE))
+        problem, _ = path_finding("typescript", "public/a.test.js", NONE)
+        self.assertTrue(problem.endswith(": mirror"))
+
     def test_other_stack_ignored(self):
         self.assertIsNone(path_finding("python", "x.py", NONE))

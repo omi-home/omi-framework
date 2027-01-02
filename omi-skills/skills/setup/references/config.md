@@ -105,12 +105,13 @@ still name-checked.
   `src/<App>/Properties/…`, `src/<App>/Program.cs`. Folders and files PascalCase
   (dotted names such as `Shop.Api` are fine); `src/` and `tests/` stay lowercase.
 - **`react`** (`.ts .tsx .js .jsx`): `src/features/<feature>/…`, `src/shared/…`,
-  `src/components/ui/…` (shadcn), `src/{main,App,index}.tsx`, `src/vite-env.d.ts`, root `*.config.*`.
+  `src/components/ui/…` (shadcn), `src/{main,App,index}.tsx`, `src/vite-env.d.ts`, root `*.config.*`,
+  `public/…` (any name).
 - **`nextjs`**: `app/` (or `src/app/`) holds only route files (`page`, `layout`,
   `loading`, `error`, `not-found`, `route`, `template`, `default`, `global-error`,
   metadata images, `sitemap`, `robots`, `manifest`). Everything else goes in
   `features/<feature>/`, `shared/` or `components/ui/` (optionally under `src/`), plus
-  `middleware`, `proxy`, `instrumentation`, root `*.config.*`, `next-env.d.ts`. shadcn: `init`
+  `middleware`, `proxy`, `instrumentation`, root `*.config.*`, `next-env.d.ts`, `public/…` (any name). shadcn: `init`
   always writes `lib/utils.ts`, so after it move that file to `shared/utils.ts` and set
   `aliases.utils` in `components.json` to `@/shared/utils`; `add` then rewrites
   `@/lib/utils` imports to it (shadcn CLI 4.24; its own components import `cn` from the
