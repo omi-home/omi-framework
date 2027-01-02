@@ -134,8 +134,8 @@ table turns the Go rules on for that app alone. Feature folders, per stack: `go`
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
 names the file, the line for an import or a call, and where the code goes.
 
-Linter configs (`go`, `react`, `nextjs`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
-(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js) from `templates/lint/`, each
+Linter configs (`go`, `react`, `nextjs`, `typescript`): `<omi-setup> lint --app <path>` needs `skills.architecture` true (else exit 1), then writes `.golangci.yml`
+(Go) or `eslint.omi.mjs` and `eslint.config.mjs` (React, Next.js, TypeScript) from `templates/lint/`, each
 only when the app has none, and adds `golangci-lint run ./...` or `npx --no-install eslint .`
 to the app's `lint` once (the same command in `verify` is moved there; a longer command that only contains the linter stays). An existing config is never changed: the command prints the import
 line and the `...omi` entry to add; for Go it prints the template's `linters:` block to merge in

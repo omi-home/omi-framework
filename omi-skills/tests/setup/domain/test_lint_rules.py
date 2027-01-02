@@ -9,7 +9,7 @@ class LintRules(unittest.TestCase):
     def test_commands_are_the_spec_ones(self):
         # Catches: a lint command that skips a missing tool (npx without --no-install).
         self.assertEqual(LINT_COMMANDS, {"go": "golangci-lint run ./...", "react": "npx --no-install eslint .",
-                                         "nextjs": "npx --no-install eslint ."})
+                                         "nextjs": "npx --no-install eslint .", "typescript": "npx --no-install eslint ."})
 
     def test_every_stack_has_names_and_one_hint(self):
         for stack in LINT_COMMANDS:
@@ -24,6 +24,11 @@ class LintRules(unittest.TestCase):
         want = {f"eslint.config.{e}" for e in ("js", "mjs", "cjs", "ts", "mts", "cts")}
         self.assertLessEqual(want, set(CONFIG_NAMES["react"]))
         self.assertEqual(CONFIG_NAMES["react"], CONFIG_NAMES["nextjs"])
+        self.assertEqual(CONFIG_NAMES["typescript"], CONFIG_NAMES["react"])
+
+    def test_typescript_install_hint_has_no_web_plugin(self):
+        # Catches: a web plugin forced on a TypeScript API at install time.
+        self.assertEqual(INSTALL_HINTS["typescript"], "npm install --save-dev eslint @eslint/js typescript-eslint")
 
     def test_go_rules_to_add_starts_at_linters_and_skips_a_complete_config(self):
         tpl = "version: \"2\"\n# c\nlinters:\n  a: 1\n"

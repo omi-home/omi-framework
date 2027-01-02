@@ -5,7 +5,8 @@ import unittest
 from helpers import PLUGIN, SCRIPTS  # noqa: F401
 from omi_lint.architecture.domain.web_layout import WebPlace, web_place
 from omi_lint.architecture.domain.library_rules import (
-    GO_IO_PACKAGES, GO_PURE_PACKAGES, NODE_IO_MODULES, WEB_HTTP_CLIENTS, WEB_UI_LIBRARIES,
+    GO_IO_PACKAGES, GO_PURE_PACKAGES, NODE_IO_MODULES, TS_DATABASE_DRIVERS, TS_FRAMEWORKS,
+    WEB_HTTP_CLIENTS, WEB_UI_LIBRARIES,
 )
 
 LINT = PLUGIN / "templates/lint"
@@ -85,6 +86,47 @@ class LintTemplates(unittest.TestCase):
             for name, body in layers.items():
                 self.assertEqual("UI_LIBRARIES" in body, name == "model", name)
 
+    def test_typescript_config_denies_exactly_the_lists(self):
+        # Catches: a TypeScript library list drifting from library_rules, or a missing rule.
+        text = (LINT / "typescript/eslint.omi.mjs").read_text(encoding="utf-8")
+        self.assertEqual(_list(text, "NODE_IO"), list(NODE_IO_MODULES))
+        self.assertEqual(_list(text, "HTTP_CLIENTS"), list(WEB_HTTP_CLIENTS))
+        self.assertEqual(_list(text, "FRAMEWORKS"), list(TS_FRAMEWORKS))
+        self.assertEqual(_list(text, "DATABASE_DRIVERS"), list(TS_DATABASE_DRIVERS))
+        self.assertIn('name: "fetch"', text)
+        self.assertIn("no-restricted-imports", text)
+
+    def test_typescript_lists_are_used_by_the_three_layers_only(self):
+        # Catches: a library refused outside domain, ports and use-cases, or missing from one of them.
+        text = (LINT / "typescript/eslint.omi.mjs").read_text(encoding="utf-8")
+        parts = text.split("    // ")[1:]
+        layers = {p.split("\n", 1)[0]: p for p in parts}
+        self.assertEqual(list(layers), ["domain", "ports", "use-cases", "adapters"])
+        for name, constant in (("noIo", "NODE_IO"), ("noHttp", "HTTP_CLIENTS"),
+                               ("noFramework", "FRAMEWORKS"), ("noDb", "DATABASE_DRIVERS")):
+            line = next(l for l in text.splitlines() if l.startswith(f"const {name}"))
+            self.assertIn(f"lib({constant}", line)
+        for name in ("domain", "ports", "use-cases"):
+            for rule in ("noIo", "noHttp", "noFramework", "noDb", "noFetch"):
+                self.assertIn(rule, layers[name])
+        for rule in ("noIo", "noHttp", "noFramework", "noDb", "noFetch"):
+            self.assertNotIn(rule, layers["adapters"])
+
+    def test_typescript_layers_refuse_folders_and_entry(self):
+        # Catches: a layer missing its folder refusal, the ports files, or the entry boundary.
+        text = (LINT / "typescript/eslint.omi.mjs").read_text(encoding="utf-8")
+        parts = text.split("    // ")[1:]
+        layers = {p.split("\n", 1)[0]: p for p in parts}
+        refused = {"domain": ("use-cases", "adapters"), "ports": ("use-cases", "adapters"),
+                   "use-cases": ("adapters",), "adapters": ()}
+        self.assertIn('const ENTRY = ["**/entry/**"];', text)
+        for name, folders in refused.items():
+            for folder in folders:
+                self.assertIn(f'layer("{folder}")', layers[name], name)
+            self.assertIn("[ENTRY,", layers[name], name)
+        self.assertIn('"**/features/*/ports.ts"', text)
+        self.assertIn('"**/shared/ports.ts"', text)
+
     def test_entry_globs_cover_every_web_place_entry(self):
         # Catches: an entry file web_place accepts that the eslint entry rule does not cover.
         names = {
@@ -113,6 +155,14 @@ class LintTemplates(unittest.TestCase):
             for name in ("@eslint/js", "typescript-eslint", last, "./eslint.omi.mjs"):
                 self.assertIn(name, text)
             self.assertGreater(text.rindex("...omi"), text.rindex("recommended"))
+
+    def test_typescript_config_imports_omi_last_and_ignores_wrangler(self):
+        # Catches: a web plugin in the API config, omi spread too early, or .wrangler left linted.
+        text = (LINT / "typescript/eslint.config.mjs").read_text(encoding="utf-8")
+        for name in ("@eslint/js", "typescript-eslint", "./eslint.omi.mjs", '".wrangler/**"'):
+            self.assertIn(name, text)
+        self.assertNotIn("react-hooks", text)
+        self.assertGreater(text.rindex("...omi"), text.rindex("recommended"))
 
 
 if __name__ == "__main__":

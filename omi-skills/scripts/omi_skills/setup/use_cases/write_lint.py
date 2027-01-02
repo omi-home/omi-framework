@@ -56,7 +56,7 @@ def write_lint(root, app_path: str, templates: Templates, files: AppFiles,
                          'set "architecture": true in the skills section first')
     stack = app.get("stack")
     if stack not in LINT_COMMANDS:
-        raise ValueError(f"stack {stack} has no linter config (go, react and nextjs have)")
+        raise ValueError(f"stack {stack} has no linter config (go, react, nextjs and typescript have)")
 
     folder = root / path
     own = next((n for n in CONFIG_NAMES[stack] if files.present(folder / n)), None)

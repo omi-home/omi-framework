@@ -50,10 +50,11 @@ class TemplatesAdapter(unittest.TestCase):
 
     def test_lint_templates_per_stack(self):
         # Catches: a linter template the lint command cannot find; a stack that gets one by mistake.
-        self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs"})
+        self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs", "typescript"})
         self.assertEqual(set(self.templates.lint("go")), {".golangci.yml"})
         self.assertEqual(set(self.templates.lint("react")), {"eslint.omi.mjs", "eslint.config.mjs"})
         self.assertEqual(set(self.templates.lint("nextjs")), {"eslint.omi.mjs", "eslint.config.mjs"})
+        self.assertEqual(set(self.templates.lint("typescript")), {"eslint.omi.mjs", "eslint.config.mjs"})
 
 
 if __name__ == "__main__":

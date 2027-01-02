@@ -474,6 +474,14 @@ class SkillLint(unittest.TestCase):
         node = next(line for line in text.splitlines() if line.startswith("| Node ("))
         self.assertIn("`typescript`", node)
 
+    def test_config_documents_linter_config_stacks(self):
+        # Catches: the setup reference omitting a stack from the linter configs sentence.
+        text = (SKILLS / "setup/references/config.md").read_text(encoding="utf-8")
+        line = next(line for line in text.splitlines() if line.startswith("Linter configs"))
+        for stack in ("go", "react", "nextjs", "typescript"):
+            with self.subTest(stack=stack):
+                self.assertIn(f"`{stack}`", line)
+
 
 if __name__ == "__main__":
     unittest.main()
