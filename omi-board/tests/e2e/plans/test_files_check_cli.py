@@ -209,6 +209,20 @@ class Check(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "(no missing tests)")
 
+    def test_own_folder_of_a_repo_that_holds_the_first_part_accepts_the_path(self):
+        # Catches: the folder question asking for the whole stripped prefix, so a repo that really holds
+        # the written path's first part (`sandbox/`, no `sandbox/shop/`) is still refused.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "sandbox" / "shop" / "sandbox").mkdir(parents=True)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `sandbox/shop/web/a.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "sandbox/shop")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "(no missing tests)")
+
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)

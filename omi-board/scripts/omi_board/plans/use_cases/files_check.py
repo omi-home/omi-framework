@@ -44,8 +44,8 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
             if action not in ("create", "modify", "test") or path in own:
                 continue
             rest = own_folder(path, repo_name)
-            if not rest or p.files.is_folder(path.removesuffix(rest).rstrip("/")):
-                continue   # the repo holds that folder: the first part of the written path, inside it
+            if not rest or p.files.is_folder(path.split("/")[0]):
+                continue   # the repo holds the first part of the written path, inside it
             own.add(path)
             reason = f"starts with the repo's own folder: write {rest}"
             finding = {"task": task_row["number"], "kind": "path", "path": path, "reason": reason}
