@@ -11,10 +11,9 @@ const DATABASE_DRIVERS = ["better-sqlite3", "drizzle-orm", "ioredis", "kysely", 
 const lib = (names, node = false) => `^${node ? "(node:)?" : ""}(${names.join("|")})(/.*)?$`;
 // A layer folder, as a relative path (../adapters/x) or through an alias (@/features/orders/adapters/x).
 const layer = (name) => [`**/${name}`, `**/${name}/**`];
-const ENTRY = ["**/entry/**"];
+const ENTRY = ["**/entry", "**/entry/**"];
 const PORTS_FILES = ["**/features/*/ports.ts", "**/shared/ports.ts"];
-const PORTS_IMPORTS = [...PORTS_FILES, "**/features/*/ports", "**/shared/ports",
-  "**/features/*/ports.js", "**/shared/ports.js"];
+const PORTS_IMPORTS = ["**/ports", "**/ports.ts", "**/ports.js"];
 
 const imports = (...patterns) => ({
   "no-restricted-imports": ["error", {
