@@ -36,7 +36,8 @@ class TypescriptPlaceTest(unittest.TestCase):
     def test_none(self):
         for rel in ("", "vitest.config.ts", "src/env.d.ts", F + "orders.d.ts", F + "ports.test.ts",
                     F + "domain/order.spec.ts", "tests/helpers/db.ts", F + "test/x.ts", F + "e2e/x.ts",
-                    "src/lib/x.ts", "lib/shared/domain/x.ts", "features/orders/domain/order.ts", "express", "src/features"):
+                    "src/lib/x.ts", "lib/shared/domain/x.ts", "features/orders/domain/order.ts",
+                    "express", "src/features"):
             with self.subTest(rel=rel):
                 self.assertIsNone(typescript_place(rel, "typescript"))
 
