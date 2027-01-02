@@ -775,7 +775,7 @@ describe("check-tokens", { concurrency: true }, () => {
     const alone = join(temporary(join(tmpdir(), "omi-tokens-")), "check-tokens.mjs");
     copyFileSync(TEMPLATE, alone);
     const result = await run({ "app.css": RAW }, undefined, alone);
-    assert.equal(result.stderr, "check-tokens: install the parser: npm install --save-dev typescript\n");
+    assert.equal(result.stderr, "check-tokens: install the parser: npm install --save-dev typescript@6\n");
     assert.deepEqual([result.status, result.stdout], [2, ""]);
   });
 
@@ -789,6 +789,19 @@ describe("check-tokens", { concurrency: true }, () => {
     const result = await run({ "app.css": RAW }, undefined, join(folder, "check-tokens.mjs"));
     assert.equal(result.stderr, "check-tokens: typescript 7.1.2 has no parser to import: npm install --save-dev typescript@6\n");
     assert.equal(result.status, 2);
+  });
+
+  it("shows the error of a typescript that is there and does not load", async () => {
+    const folder = temporary(join(tmpdir(), "omi-tokens-"));
+    write(folder, {
+      "node_modules/typescript/package.json": '{ "main": "broken.cjs" }',
+      "node_modules/typescript/broken.cjs": 'throw new Error("a broken parser");\n',
+    });
+    copyFileSync(TEMPLATE, join(folder, "check-tokens.mjs"));
+    const result = await run({ "app.css": RAW }, undefined, join(folder, "check-tokens.mjs"));
+    contains(result.stderr, "Error: a broken parser");
+    assert.ok(!result.stderr.includes("npm install"), result.stderr);
+    assert.notEqual(result.status, 0);
   });
 
   it("says in its first line who writes it", () => {

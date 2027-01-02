@@ -278,7 +278,7 @@ class SetupCli(unittest.TestCase):
         root = make_project(self.tmp, {"apps": [{"path": "web", "stack": "react"}]}, {"web/src/styles/tokens.css": ""})
         argv = ["lint", "--root", str(root), "--app", "web", "--tokens"]
         command = "node scripts/check-tokens.mjs src src/styles/tokens.css"
-        hint = "install if missing: npm install --save-dev typescript\n"
+        hint = "install if missing: npm install --save-dev typescript@6\n"
         self.assertEqual(run([*argv, "src/styles/tokens.css"]),
                          (0, f"created web/scripts/check-tokens.mjs\nadded {command} to lint of web\n{hint}"))
         self.assertEqual((root / "web/scripts/check-tokens.mjs").read_bytes(),

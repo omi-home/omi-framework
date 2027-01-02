@@ -62,5 +62,5 @@ def write_style_check(root, app_path: str, tokens: str, templates: Templates, fi
     if change:
         settings.save(root, data)
         lines.append(f"{change} of {path}")
-    lines.append("install if missing: npm install --save-dev typescript")
+    lines.append("install if missing: npm install --save-dev typescript@6")
     return lines

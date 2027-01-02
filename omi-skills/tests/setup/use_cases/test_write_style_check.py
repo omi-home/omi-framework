@@ -10,7 +10,7 @@ ROOT = PurePosixPath("/p")
 SCRIPT = "/p/web/scripts/check-tokens.mjs"
 TOKENS = "src/styles/tokens.css"
 COMMAND = f"node scripts/check-tokens.mjs src {TOKENS}"
-HINT = "install if missing: npm install --save-dev typescript"
+HINT = "install if missing: npm install --save-dev typescript@6"
 
 
 class FakeDisk:

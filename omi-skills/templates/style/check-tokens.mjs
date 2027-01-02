@@ -22,7 +22,7 @@ async function parser() {
     stop(`check-tokens: typescript ${found.version} has no parser to import: npm install --save-dev typescript@6`);
   } catch (error) {
     if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
-    stop("check-tokens: install the parser: npm install --save-dev typescript");
+    stop("check-tokens: install the parser: npm install --save-dev typescript@6");
   }
 }
 
