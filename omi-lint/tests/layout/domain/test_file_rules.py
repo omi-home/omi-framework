@@ -75,6 +75,17 @@ class FileRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in path_violations(app, STACKS["react"], "src/proxy.test.ts", set())],
                          [("layout", "web/src/proxy.test.ts")])
 
+    def test_web_public_folder_is_free(self):
+        for stack in ("react", "nextjs"):
+            app = App(path="web", stack=stack)
+            for rel in ("public/sw.js", "public/vendor/Some_File.js"):
+                self.assertEqual(path_violations(app, STACKS[stack], rel, set()), [], (stack, rel))
+            self.assertEqual(
+                [(v.rule, v.path) for v in path_violations(app, STACKS[stack], "src/public/a.js", set())],
+                [("layout", "web/src/public/a.js")],
+                stack,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

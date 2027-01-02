@@ -89,6 +89,8 @@ def dotnet_names(parts, i, is_file):
 
 
 def web_names(parts, i, is_file):
+    if parts[0] == "public" and i > 0:
+        return None
     name = parts[i]
     in_app = NEXT_APP.match("/".join(parts[: i + 1]) + "/") is not None and parts[i] != "app"
     if not is_file:
@@ -160,7 +162,7 @@ STACKS: dict[str, StackRules] = {
     "react": StackRules(
         WEB_EXTS,
         _rx(r"^src/(features/[^/]+/.+|shared/.+|components/ui/.+|(main|App|index)(\.(test|spec))?\.(t|j)sx?"
-            r"|vite-env\.d\.ts)$", CONFIG_FILE),
+            r"|vite-env\.d\.ts)$", CONFIG_FILE, r"^public/.+"),
         "move into src/features/<feature>/ or src/shared/",
         web_names,
     ),
@@ -168,7 +170,7 @@ STACKS: dict[str, StackRules] = {
         WEB_EXTS,
         _rx(r"^(src/)?(features/[^/]+/.+|shared/.+|components/ui/.+"
             r"|(middleware|proxy|instrumentation)(\.(test|spec))?\.(ts|js))$",
-            CONFIG_FILE, r"^next-env\.d\.ts$"),
+            CONFIG_FILE, r"^next-env\.d\.ts$", r"^public/.+"),
         "move into features/<feature>/ or shared/",
         web_names,
         next_app=True,
