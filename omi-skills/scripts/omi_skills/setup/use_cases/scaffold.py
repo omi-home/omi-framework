@@ -4,7 +4,7 @@ from omi_skills.shared.domain.stacks import to_kebab, to_pascal, to_snake
 from ..ports import Templates
 
 NAME_CASE = {"go": to_kebab, "python": to_snake, "dotnet": to_pascal, "react": to_kebab, "nextjs": to_kebab,
-             "postgres": to_snake}
+             "typescript": to_kebab, "postgres": to_snake}
 
 
 def scaffold(root, app_path: str, stack: str, templates: Templates, name: str | None = None,

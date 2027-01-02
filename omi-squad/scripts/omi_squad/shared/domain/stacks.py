@@ -2,7 +2,7 @@
 from ..domain.errors import ConfigError
 
 STACK_LAYERS = ("go", "python", "dotnet")
-NO_LAYER = ("react", "nextjs", "database", "plugin")   # node is in the base image; a database project needs only its engine
+NO_LAYER = ("react", "nextjs", "typescript", "database", "plugin")   # node is in the base image; a database project needs only its engine
 DATABASE_LAYERS = ("postgres",)
 ROLE_SKILLS = {
     "engineer": ("execute", "lean", "debug", "backend", "database", "ui-design", "e2e", "commit"),

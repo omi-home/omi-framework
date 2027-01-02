@@ -38,7 +38,7 @@ stops every squad command that loads the settings; keep it short, since each pac
 |---|---|
 | `apps` | The list of apps (required). It may be empty, for a project with no app yet: omi-lint then checks nothing, and once an app exists `detect --write` fills in `apps`, and `verify` only when that list is empty or missing. |
 | `apps[].path` | App folder, relative to the project root, `/` separators. Must exist. `.` when the app is the project root; it then skips the other apps' folders. |
-| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
+| `apps[].stack` | `go`, `python`, `dotnet`, `react`, `nextjs`, `typescript`, `plugin` (a Claude Code plugin repo: no layout rule, Python names only), or `database`. |
 | `apps[].database` | `postgres` or `mssql` on a backend with migrations (optional); `postgres` on stack `database` (required: SQL Server database projects are not supported yet). Turns on the database rules. |
 | `apps[].migrations` | Backends only. Glob relative to the app. Defaults: `go` → `migrations`, `python` → `alembic/versions`, `dotnet` → `src/*/Migrations`. Files there skip layout/naming checks. For a Go app with a `database`, a Go package may sit in the first folder of the path (`database/embed.go` for `database/scripts/migrations`). |
 | `apps[].verify` | Commands run inside the app folder; shown as `cd <path> && <cmd>`. An entry may be `{"run": "<cmd>", "paths": [...]}`: paths are relative to the app; the squad gate runs it only when a changed file is under one of them; omitted = always. An object may also hold `"coverage"`: the coverage file the command writes, relative to the app without `..`, for example `{"run": "go test -coverpkg=./... -coverprofile=coverage.out ./...", "coverage": "coverage.out"}`. Without `-coverpkg`, code run only by another package's tests counts as untested. An object may also hold `"related"` (below). |
@@ -67,7 +67,7 @@ minutes. Tests must then be independent (`execute` rule).
 | `python` | `python3 -m pytest -n 10 --dist worksteal -q -p no:cacheprovider` | pytest-xdist per test; needs `pytest` and `pytest-xdist>=3.2` installed |
 | `go` | `go test ./...` | packages in parallel; add `t.Parallel()` inside tests |
 | `dotnet` | `dotnet test` | xUnit runs in parallel by default; MSTest needs `[assembly: Parallelize]` |
-| Node (`react`, `nextjs`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
+| Node (`react`, `nextjs`, `typescript`) | `node --test` / Jest / Vitest | test files in parallel (the default of each runner) |
 
 A test that must run alone: with xdist, put it in a group and run with
 `--dist loadgroup` (`@pytest.mark.xdist_group("name")`); with xUnit, put it in a
@@ -115,6 +115,8 @@ still name-checked.
   `aliases.utils` in `components.json` to `@/shared/utils`; `add` then rewrites
   `@/lib/utils` imports to it (shadcn CLI 4.24; its own components import `cn` from the
   `cn` package).
+- **`typescript`** (`.ts .tsx .js .jsx`): `src/features/<feature>/…`, `src/shared/…`, `src/entry/…`,
+  root `*.config.*`, root `*.d.ts` and `src/*.d.ts`. Folders kebab-case; files camelCase or kebab-case.
 - **Web naming** (`react`, `nextjs`): folders kebab-case (route segments such as
   `[id]`, `[...slug]`, `(group)`, `@slot`, `_private` are fine inside `app/`);
   `.tsx/.jsx` components PascalCase, hooks `useThing`, plus `index`/`main`; `.ts/.js`
@@ -127,7 +129,8 @@ still name-checked.
 Run only with `skills.architecture` true, except a Go app with `apps[].layers`: declaring the
 table turns the Go rules on for that app alone. Feature folders, per stack: `go` `internal/<feature>`
 (not `platform`); `python` `src/<pkg>/features/<feature>`; `react` `src/features/<feature>`;
-`nextjs` `features/<feature>` or `src/features/<feature>`; `dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
+`nextjs` `features/<feature>` or `src/features/<feature>`; `typescript` `src/features/<feature>`;
+`dotnet` `src/<App>/Features/<Feature>` or `Features/<Feature>`.
 Rules `layers`, `flat`, `mirror` and `sections` apply per stack inside them; each violation
 names the file, the line for an import or a call, and where the code goes.
 

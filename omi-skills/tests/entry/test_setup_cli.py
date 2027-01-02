@@ -202,6 +202,7 @@ class SetupCli(unittest.TestCase):
         text = " ".join(buf.getvalue().split())
         stack_help = text.rsplit("--stack STACK", 1)[1].split("--name", 1)[0]
         self.assertIn("go", stack_help)
+        self.assertIn("typescript", stack_help)
         self.assertNotIn("plugin", stack_help)
 
     def test_scaffold_cli(self):
@@ -214,6 +215,14 @@ class SetupCli(unittest.TestCase):
         code, err = run(["scaffold", "--root", str(self.tmp), "--app", "fw", "--stack", "plugin"])
         self.assertEqual(code, 1)
         self.assertIn("has no scaffold", err)
+
+    def test_scaffold_typescript_cli(self):
+        # Catches: the CLI not accepting the TypeScript API stack or copying its skeleton.
+        code, out = run(["scaffold", "--root", str(self.tmp), "--app", "api", "--stack", "typescript"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("created api/src/entry/index.ts", out)
+        self.assertTrue((self.tmp / "api/src/features/.gitkeep").is_file())
+        self.assertTrue((self.tmp / "api/src/shared/.gitkeep").is_file())
 
     def test_lint_prints_the_block_for_an_own_go_config(self):
         config = {"apps": [{"path": "api", "stack": "go"}], "architecture": True}

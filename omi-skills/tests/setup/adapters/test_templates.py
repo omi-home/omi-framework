@@ -42,6 +42,12 @@ class TemplatesAdapter(unittest.TestCase):
         self.assertNotIn(target / "cmd" / "api" / "main.go", created)
         self.assertEqual((target / "cmd" / "api" / "main.go").read_text(encoding="utf-8"), "// mine\n")
 
+    def test_typescript_template_files(self):
+        # Catches: a TypeScript API skeleton missing its entry point or feature/shared folders.
+        folder = TEMPLATES / "typescript"
+        self.assertEqual({p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()},
+                         {"src/entry/index.ts", "src/features/.gitkeep", "src/shared/.gitkeep"})
+
     def test_lint_templates_per_stack(self):
         # Catches: a linter template the lint command cannot find; a stack that gets one by mistake.
         self.assertEqual({p.name for p in (TEMPLATES / "lint").iterdir()}, {"go", "react", "nextjs"})

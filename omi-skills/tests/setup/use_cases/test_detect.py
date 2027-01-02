@@ -153,6 +153,95 @@ class Detect(unittest.TestCase):
         self.assertEqual(result["config"]["apps"], [{"path": ".", "stack": "python"}])
         self.assertTrue(any("also a react app" in n for n in result["notes"]))
 
+    def test_detect_typescript_api_and_verify(self):
+        # Catches: a Hono/TypeScript API registered as react or left out, or missing its npm test verify.
+        root = make_project(self.tmp, None, {
+            "api/package.json": json.dumps({"dependencies": {"hono": "4"},
+                                            "devDependencies": {"typescript": "5"},
+                                            "scripts": {"test": "vitest"}}),
+            "api/src/entry/index.ts": "",
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"],
+                         [{"path": "api", "stack": "typescript", "verify": ["npm test"]}])
+        self.assertEqual(result["notes"], [])
+
+    def test_detect_typescript_from_tsconfig_without_dependency(self):
+        # Catches: an Express TypeScript app with its config in tsconfig.json left out.
+        root = make_project(self.tmp, None, {
+            "api/package.json": json.dumps({"dependencies": {"express": "4"}}),
+            "api/tsconfig.json": "{}",
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [{"path": "api", "stack": "typescript"}])
+        self.assertIn("api: no tests found, no verify command", result["notes"])
+
+    def test_detect_react_with_typescript_stays_react(self):
+        # Catches: a React app with a typescript dependency proposed as a TypeScript API.
+        root = make_project(self.tmp, None, {
+            "web/package.json": json.dumps({"dependencies": {"react": "19", "typescript": "5"}})})
+        self.assertEqual(detect(root, self.tree)["config"]["apps"], [{"path": "web", "stack": "react"}])
+
+    def test_detect_workspace_root_left_out_but_packages_below_found(self):
+        # Catches: a monorepo root proposed as one app instead of the packages inside it.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"private": True, "workspaces": ["packages/*"],
+                                        "devDependencies": {"typescript": "5"}}),
+            "pnpm-workspace.yaml": "packages:\n  - 'packages/*'\n",
+            "packages/api/package.json": json.dumps({"dependencies": {"hono": "4"},
+                                                      "devDependencies": {"typescript": "5"},
+                                                      "scripts": {"test": "vitest"}}),
+            "packages/web/package.json": json.dumps({"dependencies": {"react": "19"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [
+            {"path": "packages/api", "stack": "typescript", "verify": ["npm test"]},
+            {"path": "packages/web", "stack": "react"},
+        ])
+        self.assertIn(".: left out (the root of a package workspace, not an app)", result["notes"])
+
+    def test_detect_pnpm_workspace_without_workspaces_key(self):
+        # Catches: a pnpm root with no `workspaces` key proposed as one app.
+        root = make_project(self.tmp, None, {
+            "package.json": json.dumps({"dependencies": {"hono": "4", "typescript": "5"}}),
+            "pnpm-workspace.yaml": "packages:\n  - 'packages/*'\n",
+            "packages/api/package.json": json.dumps({"dependencies": {"hono": "4", "typescript": "5"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual([a["path"] for a in result["config"]["apps"]], ["packages/api"])
+        self.assertIn(".: left out (the root of a package workspace, not an app)", result["notes"])
+
+    def test_detect_web_framework_without_a_stack_left_out(self):
+        # Catches: a Vue/Svelte/Angular/Solid/Astro/Nuxt app registered as a TypeScript API.
+        deps = ("vue", "svelte", "@angular/core", "solid-js", "astro", "nuxt")
+        files = {f"{dep.replace('@', '').replace('/', '-')}/package.json":
+                 json.dumps({"dependencies": {dep: "1", "typescript": "5"}}) for dep in deps}
+        root = make_project(self.tmp, None, files)
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [])
+        for dep in deps:
+            folder = dep.replace("@", "").replace("/", "-")
+            self.assertIn(f"{folder}: left out (package.json of a web framework that has no stack)",
+                          result["notes"])
+
+    def test_detect_go_app_with_typescript_package_in_the_same_folder(self):
+        # Catches: a TypeScript API silently dropped where a backend shares the folder, or a stale note.
+        root = make_project(self.tmp, None, {
+            "api/go.mod": "module x\n",
+            "api/package.json": json.dumps({"dependencies": {"hono": "4", "typescript": "5"}}),
+        })
+        result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [{"path": "api", "stack": "go"}])
+        self.assertIn("api: also a typescript app in the same folder; "
+                      "one stack per path, move it or add it by hand", result["notes"])
+
+    def test_detect_last_note_lists_typescript(self):
+        # Catches: the no-app note naming only the old stacks.
+        root = make_project(self.tmp, None, {})
+        self.assertIn("no app of a supported stack found "
+                      "(go, python, dotnet, react, nextjs, typescript, database project)",
+                      detect(root, self.tree)["notes"][-1])
+
 
 if __name__ == "__main__":
     unittest.main()

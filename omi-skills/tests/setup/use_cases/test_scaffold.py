@@ -59,6 +59,19 @@ class Scaffold(unittest.TestCase):
         self.assertEqual((root / "app/cmd/api/main.go").read_text(encoding="utf-8"), "// mine\n")
         self.assertEqual(scaffold(root, "app", "go", self.templates, name="api"), [])
 
+    def test_scaffold_typescript(self):
+        # Catches: a TypeScript API scaffold missing its entry point, feature or shared folder.
+        config = {"apps": [{"path": "app", "stack": "typescript"}]}
+        root = make_project(self.tmp, config, {"app/.keep": ""})
+        created = scaffold(root, "app", "typescript", self.templates, name="Shop Api")
+        self.assertEqual(sorted(created), ["app/src/entry/index.ts", "app/src/features/.gitkeep",
+                                           "app/src/shared/.gitkeep"])
+        self.assertEqual((root / "app/src/entry/index.ts").read_text(encoding="utf-8"),
+                         "// Entry point: read the settings, wire adapters into use cases, register the routes.\n"
+                         "export {};\n")
+        code, out = run_main(["--root", str(root)])
+        self.assertEqual(code, 0, out)
+
     def test_scaffold_nextjs_src_dir(self):
         root = make_project(self.tmp, None, {"app/src/app/page.tsx": ""})
         created = scaffold(root, "app", "nextjs", self.templates)

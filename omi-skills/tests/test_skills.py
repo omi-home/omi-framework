@@ -456,6 +456,24 @@ class SkillLint(unittest.TestCase):
             with self.subTest(stack=name):
                 self.assertIn(f"`{name}`", doc)
 
+    def test_config_documents_the_typescript_stack(self):
+        # Catches: setup reference omitting the stack's row, layout, feature folders or Node test command.
+        text = (SKILLS / "setup" / "references" / "config.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `apps[].stack` |"))
+        self.assertIn("`typescript`", row)
+        layout = text.partition("## Layout (`layout`) and naming (`naming`)")[2].partition(
+            "## Architecture rules (`architecture`)")[0]
+        lines = layout.splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("- **`typescript`**"))
+        ts = " ".join(lines[start:start + 2])
+        for term in ("`src/features/<feature>/", "`src/shared/", "`src/entry/", "`*.config.*`", ".d.ts"):
+            self.assertIn(term, ts)
+        arch = " ".join(text.partition("## Architecture rules (`architecture`)")[2].partition(
+            "Linter configs")[0].split())
+        self.assertIn("`typescript` `src/features/<feature>`", arch)
+        node = next(line for line in text.splitlines() if line.startswith("| Node ("))
+        self.assertIn("`typescript`", node)
+
 
 if __name__ == "__main__":
     unittest.main()

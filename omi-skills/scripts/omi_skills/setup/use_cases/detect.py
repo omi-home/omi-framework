@@ -64,5 +64,6 @@ def detect(root, tree: ProjectTree) -> dict:
         else:
             notes.append(f"{a['path']}: no tests found, no verify command")
     if not apps:
-        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, database project)")
+        notes.append("no app of a supported stack found (go, python, dotnet, react, nextjs, typescript, "
+                     "database project)")
     return {"config": {"apps": apps, "verify": verify, "mode": "block", **config_extra}, "notes": notes}

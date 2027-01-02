@@ -21,6 +21,53 @@ class StackDetection(unittest.TestCase):
                          (None, "drivers for both postgres and mssql; set 'database' by hand"))
         self.assertEqual(_database("require github.com/jackc/pgx/v5 v5"), ("postgres", ""))
 
+    def test_stack_of_typescript_from_dev_dependency(self):
+        # Catches: a TypeScript API hidden when `typescript` is only in devDependencies.
+        self.assertEqual(_stack_of({"package.json"},
+                                   {"dependencies": {"hono": "4"},
+                                    "devDependencies": {"typescript": "5"}}, False),
+                         ("typescript", ""))
+
+    def test_stack_of_typescript_from_tsconfig(self):
+        # Catches: a TypeScript API relying on tsconfig.json with no typescript dependency missed.
+        self.assertEqual(_stack_of({"package.json", "tsconfig.json"},
+                                   {"dependencies": {"express": "4"}}, False),
+                         ("typescript", ""))
+
+    def test_stack_of_react_wins_over_typescript(self):
+        # Catches: a React app registered as typescript because it also has a typescript dependency.
+        self.assertEqual(_stack_of({"package.json"},
+                                   {"dependencies": {"react": "19", "typescript": "5"}}, False),
+                         ("react", ""))
+
+    def test_stack_of_javascript_package_left_out(self):
+        # Catches: a plain JavaScript API proposed as a stack.
+        self.assertEqual(_stack_of({"package.json"}, {"dependencies": {"express": "4"}}, False),
+                         (None, "package.json without react or next"))
+
+    def test_stack_of_package_workspace_left_out(self):
+        # Catches: a workspace root proposed as an app, hiding the packages below it.
+        for files, pkg in (({"package.json"}, {"workspaces": ["packages/*"]}),
+                           ({"package.json", "pnpm-workspace.yaml"}, {"dependencies": {"hono": "4"}})):
+            with self.subTest(files=files, pkg=pkg):
+                self.assertEqual(_stack_of(files, pkg, False),
+                                 (None, "the root of a package workspace, not an app"))
+
+    def test_stack_of_web_framework_without_a_stack_left_out(self):
+        # Catches: a front-end framework with no omi stack registered as a TypeScript API.
+        for dep in ("vue", "svelte", "@angular/core", "solid-js", "astro", "nuxt"):
+            with self.subTest(dep=dep):
+                self.assertEqual(_stack_of({"package.json"},
+                                           {"dependencies": {dep: "1", "typescript": "5"}}, False),
+                                 (None, "package.json of a web framework that has no stack"))
+
+    def test_stack_of_flags_typescript_sharing_a_folder_with_go(self):
+        # Catches: a TypeScript API silently dropped when it shares a folder with a backend.
+        self.assertEqual(_stack_of({"go.mod", "package.json", "tsconfig.json"},
+                                   {"dependencies": {"hono": "4"}}, False),
+                         ("go", "also a typescript app in the same folder; "
+                                "one stack per path, move it or add it by hand"))
+
 
 if __name__ == "__main__":
     unittest.main()

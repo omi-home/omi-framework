@@ -2,6 +2,7 @@
 import re
 
 BACKENDS = ("go", "python", "dotnet")
+NO_STACK_WEB = ("vue", "svelte", "@angular/core", "solid-js", "astro", "nuxt")
 DB_PATTERNS = {
     "postgres": re.compile(r"(?i)jackc/pgx|lib/pq|psycopg|asyncpg|npgsql"),
     "mssql": re.compile(r"(?i)go-mssqldb|pyodbc|pymssql|\bmssql\b|Microsoft\.Data\.SqlClient|EntityFrameworkCore\.SqlServer"),
@@ -12,7 +13,8 @@ TEST_COMMANDS = {"go": "go test ./...", "python": "python3 -m pytest -n 10 --dis
 MAX_DEPTH = 4
 # Folders (globs relative to the app) that hold one feature each; the architecture rules start from them.
 FEATURE_FOLDERS = {"go": ("internal/*",), "python": ("src/*/features/*",), "react": ("src/features/*",),
-                   "nextjs": ("features/*", "src/features/*"), "dotnet": ("src/*/Features/*", "Features/*")}
+                   "nextjs": ("features/*", "src/features/*"), "typescript": ("src/features/*",),
+                   "dotnet": ("src/*/Features/*", "Features/*")}
 FEATURE_EXCLUDED = {"go": {"platform"}}
 PLACEHOLDER_FILES = (".gitkeep", "__init__.py")
 
@@ -30,11 +32,17 @@ def _web_stack(files: set[str], package: dict | None) -> tuple[str | None, str]:
         return None, ""
     if package is None:
         return None, "package.json is not a valid JSON object"
+    if package.get("workspaces") or "pnpm-workspace.yaml" in files:
+        return None, "the root of a package workspace, not an app"
     deps = _deps(package)
     if "next" in deps:
         return "nextjs", ""
     if "react" in deps:
         return "react", ""
+    if deps.keys() & set(NO_STACK_WEB):
+        return None, "package.json of a web framework that has no stack"
+    if "typescript" in deps or "tsconfig.json" in files:
+        return "typescript", ""
     return None, "package.json without react or next"
 
 
