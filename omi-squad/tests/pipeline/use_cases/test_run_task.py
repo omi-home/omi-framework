@@ -479,6 +479,16 @@ class RunFolderInMemory(unittest.TestCase):
         self.assertIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
         self.assertEqual(self.state.load("OMI-2")["stage_before_wait"], "gate")
 
+    def test_quota_stop_saves_the_stage_over_an_older_one_and_does_not_park(self):
+        # Catches: the next `run` reading the stage of an older stop, or a quota stop waiting for main.
+        self.runs.write("OMI-2", "run-1.json", "{}\n")
+        self.board.item["stage"] = "fixing"
+        self.state.save("OMI-2", {"stage_before_wait": "review"})
+        _stop(self.p, None, "OMI-2", Stop("OMI-2", "quota", "resting"))
+        state = self.state.load("OMI-2")
+        self.assertEqual((state["last_stop"], state["stage_before_wait"]), ("quota", "fixing"))
+        self.assertNotIn(("move_stage", "OMI-2", "waiting"), self.board.calls)
+
     def test_parked_infra_stop_named_running_resumes_with_run(self):
         # Catches: a parked infra stop naming no way back, so main re-runs the wrong command.
         from omi_squad.pipeline.domain.stops import Stop
@@ -815,6 +825,111 @@ class RescueFirst(PipelineBase):
         self.assertEqual((stop.kind, self.seen), ("locked", []))
         self.assertIn("rerun `gate OMI-2` after", stop.detail)
         self.assertEqual(self.board.show("OMI-2")["stage"], "running")
+
+
+class AfterQuota(PipelineBase):
+    """`run` after a `quota` stop goes on where it was: the options the stage's own start gets."""
+
+    def _quota_state(self, stage, **extra):
+        folder = self.fake.runs("OMI-2")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "report.md").write_text("Status: DONE\nRulings: none\nProof: none (scripted)\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-2")
+        state.update(last_stop="quota", stage_before_wait=stage, **extra)
+        RunState(self.sq).save("OMI-2", state)
+
+    def _run(self, resumed=Outcome("infra", "stop here"), gates=(), **opts):
+        """(stop, the engineer's rounds as (file, profile), the `last_stop` the gate or the first round saw).
+        `gates`: whether each gate passes; after them it stops as `uncollected`."""
+        rounds, saved, gates = [], [], list(gates)
+        ports = self.ports()
+
+        class Agents:
+            def __getattr__(self, name):
+                return getattr(ports.agents, name)
+
+            def dispatch(self, *_args):
+                raise AssertionError("dispatched from the start")
+
+            def resume(self, key, message_file, profile=None, prefer=None):
+                saved.append(ports.state.load(key)["last_stop"])
+                rounds.append((message_file, profile))
+                return resumed
+
+        def gate(p, sq, key):
+            saved.append(p.state.load(key)["last_stop"])
+            if gates:
+                return gates.pop(0), "the gate failed", [], None
+            return False, "", [], Stop(key, "uncollected", "gate reached")
+        with mock.patch.object(run_task_use, "gate", gate):
+            stop = run_task(dataclasses.replace(ports, agents=Agents()), self.sq, "OMI-2", **opts)
+        return stop, rounds, saved[0]
+
+    def test_gate_start_locks_and_forgets_the_quota_stop(self):
+        # Catches: the next `run` after a crash here still read as one after a usage limit.
+        self._quota_state("review")
+        stop, rounds, saved = self._run()
+        self.assertEqual((stop.detail, rounds, saved), ("gate reached", [], None))
+        self.assertEqual({row["key"] for row in self.board.call("locks")}, {"OMI-2"})
+
+    def test_undone_report_starts_over(self):
+        # Catches: unfinished work sent to the gate.
+        self._quota_state("gate")
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: BLOCKED\nRulings: none\n", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "dispatched from the start"):
+            self._run()
+
+    def test_fix_round_is_counted_as_it_was(self):
+        # Catches: an uncounted round (an answer, a nudge) costing an attempt when it is given again, or a counted
+        # one going free.
+        for counted in (True, False):
+            with self.subTest(counted=counted):
+                self._quota_state("fixing", round_file="fix-1.md", round_counted=counted, attempts=0)
+                stop, rounds, saved = self._run(resumed=Outcome("ok", ""))
+                self.assertEqual((stop.detail, rounds, saved), ("gate reached", [("/runs/OMI-2/fix-1.md", None)], None))
+                self.assertEqual(RunState(self.sq).load("OMI-2")["attempts"], int(counted))
+
+    def test_named_profile_runs_the_round_given_again(self):
+        # Catches: `run --profile` ignored in the round given again.
+        self._quota_state("fixing", round_file="fix-1.md", round_counted=False)
+        _, rounds, _ = self._run(profile="engineer")
+        self.assertEqual(rounds, [("/runs/OMI-2/fix-1.md", "engineer")])
+
+    def test_named_profile_is_forced_on_the_first_round_after_the_gate_only(self):
+        # Catches: `run --profile` ignored when the run goes on at the gate, or forced on every later round, so a
+        # limit of that profile stops the task instead of moving it.
+        self._quota_state("gate")
+        _, rounds, _ = self._run(resumed=Outcome("ok", ""), gates=[False, False], profile="engineer")
+        self.assertEqual(rounds, [("/runs/OMI-2/gate-fail-1.md", "engineer"), ("/runs/OMI-2/gate-fail-2.md", None)])
+
+    def test_named_profile_runs_the_first_conflict_round_only(self):
+        # Catches: the same in the rounds the merge sends back.
+        self._quota_state("gate")
+        conflict = {"kind": "conflict", "detail": "a.go conflicts"}
+        with mock.patch.object(run_task_use.merge, "_merge", return_value=conflict):
+            _, rounds, _ = self._run(resumed=Outcome("ok", ""), gates=[True, True], profile="engineer")
+        self.assertEqual(rounds, [("/runs/OMI-2/conflict-1.md", "engineer"), ("/runs/OMI-2/conflict-2.md", None)])
+
+    def test_named_profile_runs_the_proof_request(self):
+        # Catches: the engineer asked for its missing proof on another profile than the named one.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self._quota_state("gate")
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: DONE\nRulings: none\n", encoding="utf-8")
+        _, rounds, _ = self._run(resumed=Outcome("ok", ""), profile="engineer")
+        self.assertEqual(rounds, [("/runs/OMI-2/proof-nudge.md", "engineer")])
+
+    def test_a_killed_run_is_still_recovered(self):
+        # Catches: an old quota stop winning over the rescue of work a killed command left unpushed.
+        self._quota_state("gate")
+        self.board.move_stage("OMI-2", "running")
+        with mock.patch.object(run_task_use, "_collect_killed",
+                               return_value=Stop("OMI-2", "blocked", "recovered")):
+            ports = self.ports()
+            agents = mock.Mock(wraps=ports.agents)
+            agents.rescue = mock.Mock()
+            stop = run_task(dataclasses.replace(ports, agents=agents), self.sq, "OMI-2")
+        agents.rescue.assert_called_once_with("OMI-2")
+        self.assertEqual(stop.detail, "recovered")
 
 
 class OutsideTestOrDocAdds(PipelineBase):

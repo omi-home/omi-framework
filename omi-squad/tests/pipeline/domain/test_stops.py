@@ -3,7 +3,8 @@ import unittest
 
 import helpers  # noqa: F401
 from omi_squad.shared.domain.errors import SquadError
-from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, infra_resume, locked_stop, needs_main, stage_before_wait, waits_for_main
+from omi_squad.pipeline.domain.stops import Stop, WAIT_FOR_MAIN, infra_resume, locked_stop, needs_main, \
+    stage_before_wait, start_after_quota, waits_for_main
 
 
 class Stops(unittest.TestCase):
@@ -85,6 +86,46 @@ class Stops(unittest.TestCase):
         self.assertEqual(stage_before_wait({"stage": "waiting"}, state), "review")
         self.assertEqual(stage_before_wait({"stage": "gate"}, state), "gate")
         self.assertIsNone(stage_before_wait({"stage": "waiting"}, {}))
+
+    @staticmethod
+    def _after_quota(stage, has_report, round_file=None, last_stop="quota"):
+        state = {"last_stop": last_stop, "stage_before_wait": stage, "round_file": round_file}
+        return start_after_quota(state, has_report)
+
+    def test_after_quota_at_the_gate_or_review_with_a_report_gates(self):
+        for stage in ("gate", "review"):
+            for round_file in (None, "fix-1.md"):
+                with self.subTest(stage=stage, round_file=round_file):
+                    self.assertEqual(self._after_quota(stage, True, round_file), "gate")
+
+    def test_after_quota_at_the_gate_or_review_without_a_report_starts_over(self):
+        for stage in ("gate", "review"):
+            for round_file in (None, "fix-1.md"):
+                with self.subTest(stage=stage, round_file=round_file):
+                    self.assertIsNone(self._after_quota(stage, False, round_file))
+
+    def test_after_quota_at_fixing_with_a_file_fixes(self):
+        for has_report in (True, False):
+            with self.subTest(has_report=has_report):
+                self.assertEqual(self._after_quota("fixing", has_report, "fix-1.md"), "fix")
+
+    def test_after_quota_at_fixing_without_a_file_gates_a_report(self):
+        self.assertEqual(self._after_quota("fixing", True), "gate")
+        self.assertIsNone(self._after_quota("fixing", False))
+
+    def test_after_quota_before_any_work_starts_over(self):
+        for stage in ("running", "ready", None):
+            with self.subTest(stage=stage):
+                self.assertIsNone(self._after_quota(stage, True, "fix-1.md"))
+        self.assertIsNone(start_after_quota({"last_stop": "quota"}, True))
+
+    def test_after_another_stop_starts_as_today(self):
+        # Catches: a plain `run` after a stop main handled going on at an old stage.
+        for last_stop in (None, "findings", "infra"):
+            for stage in ("gate", "fixing"):
+                with self.subTest(last_stop=last_stop, stage=stage):
+                    self.assertIsNone(self._after_quota(stage, True, "fix-1.md", last_stop))
+        self.assertIsNone(start_after_quota({}, True))
 
 
 if __name__ == "__main__":

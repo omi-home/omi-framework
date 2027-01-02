@@ -54,6 +54,17 @@ def infra_resume(key: str, stage: str | None, round_file: str | None) -> str:
     return resume_round(key, round_file if stage == "fixing" else None)
 
 
+def start_after_quota(state: dict, has_report: bool) -> str | None:
+    """Where `run` goes on after a usage limit stopped the task: `gate`, `fix` (the round of `round_file` again) or
+    None, from the start. `has_report`: the engineer's report says DONE."""
+    if state.get("last_stop") != "quota":
+        return None
+    stage = state.get("stage_before_wait")
+    if stage == "fixing" and state.get("round_file"):
+        return "fix"
+    return "gate" if has_report and stage in ("gate", "review", "fixing") else None
+
+
 def stage_before_wait(item: dict, state: dict) -> str | None:
     """The item's stage, or for a waiting item the stage it stopped at (`state` is the item's run state)."""
     if item["stage"] == "waiting":
