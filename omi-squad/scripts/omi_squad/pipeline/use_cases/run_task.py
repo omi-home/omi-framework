@@ -82,7 +82,8 @@ def _nudge_no_report(p: Ports, sq: Squad, key: str, stop: Stop | None,
 
 
 def _forget_proof_nudge(p: Ports, key: str) -> None:
-    """The engineer never ran: the task keeps its one request for proof."""
+    """The proof round never ran or was cut off uncounted: the mark is cleared so the task can be asked
+    again — the start that hands the round out re-marks it asked instead."""
     state = p.state.load(key)
     state.pop("proof_nudged", None)
     p.state.save(key, state)
@@ -211,6 +212,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                 and p.state.load(key).get("round_file") == "proof-nudge.md"):
         # The proof request goes out again (a usage limit stopped its round) or the `gate` an infra stop
         # named resumes it: the task keeps its one request, as `_nudge_proof` promises.
+        # shortcut: an infra stop before the engineer started also counts as asked, tell them apart when it turns up in practice
         state = p.state.load(key)
         state["proof_nudged"] = True
         p.state.save(key, state)
