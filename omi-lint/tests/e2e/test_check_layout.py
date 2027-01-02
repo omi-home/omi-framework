@@ -200,6 +200,25 @@ class LayoutRules(unittest.TestCase):
         self.assertEqual([(v.rule, v.path) for v in arch],
                          [("flat", "fw/scripts/pkg/pipeline.py")])
 
+    def test_typescript_check(self):
+        root = make_project(self.tmp, {"apps": [{"path": "api", "stack": "typescript"}]}, {
+            "api/src/features/orders/domain/order.ts": "",
+            "api/src/shared/adapters/database.ts": "",
+            "api/src/entry/index.ts": "",
+            "api/vitest.config.ts": "",
+            "api/worker-configuration.d.ts": "",
+            "api/tests/helpers/db.ts": "",
+            "api/src/index.ts": "",
+            "api/src/features/Orders/domain/order.ts": "",
+            "api/src/features/orders/domain/Order.ts": "",
+        })
+        got = sorted((v.rule, v.path, v.fix) for v in check(root))
+        self.assertEqual(got, [
+            ("layout", "api/src/index.ts", "move into src/features/<feature>/, src/shared/ or src/entry/"),
+            ("naming", "api/src/features/Orders", "rename to orders"),
+            ("naming", "api/src/features/orders/domain/Order.ts", "rename to order.ts"),
+        ])
+
     def test_cli_output_and_exit(self):
         # Catches: wrong exit codes (Stop hook/CI rely on them) or unparseable output.
         files = {"api/handlers.go": ""}

@@ -1,7 +1,7 @@
 # omi-lint
 
 The rules of `omi-check` in their own plugin: layout, naming, architecture layers and database
-conventions for Go, Python, React, Next.js and .NET apps and PostgreSQL database projects,
+conventions for Go, Python, React, Next.js, .NET and TypeScript apps and PostgreSQL database projects,
 checked from `.omi/omi-setting.json` (`skills` section). `omi-skills` keeps thin wrappers of the
 old script names, so an existing `omi-check.py` call keeps working.
 

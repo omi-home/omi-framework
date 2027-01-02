@@ -112,6 +112,18 @@ def web_names(parts, i, is_file):
     return f"'{name}' is not camelCase or kebab-case", to_kebab(stem) + ext
 
 
+def typescript_names(parts, i, is_file):
+    name = parts[i]
+    if not is_file:
+        if KEBAB.match(name):
+            return None
+        return f"folder '{name}' is not kebab-case", to_kebab(name)
+    stem, ext = _split(name, True)
+    if MODULE.match(stem):
+        return None
+    return f"'{name}' is not camelCase or kebab-case", to_kebab(stem) + ext
+
+
 def plugin_names(parts, i, is_file):
     """A plugin repo keeps kebab-case folders (omi-board/); .py files must be snake_case,
     except entry scripts run by path and never imported (scripts/omi-check.py)."""
@@ -174,6 +186,13 @@ STACKS: dict[str, StackRules] = {
         "move into features/<feature>/ or shared/",
         web_names,
         next_app=True,
+    ),
+    "typescript": StackRules(
+        WEB_EXTS,
+        _rx(r"^src/features/[^/]+/.+", r"^src/shared/.+", r"^src/entry/.+",
+            CONFIG_FILE, r"^[^/]+\.d\.ts$", r"^src/[^/]+\.d\.ts$"),
+        "move into src/features/<feature>/, src/shared/ or src/entry/",
+        typescript_names,
     ),
     "plugin": StackRules((".py",), _rx(r".+"), "", plugin_names),  # a Claude Code plugin repo: no layout rule
     "database": StackRules(
