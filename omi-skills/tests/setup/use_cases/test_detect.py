@@ -319,6 +319,15 @@ class Detect(unittest.TestCase):
                               "one stack per path, move it or add it by hand", result["notes"])
 
 
+    def test_detect_does_not_scan_below_folders_without_a_package(self):
+        # Catches: an O(n^2) scan of every folder for app markers when there is no package.json.
+        from unittest import mock
+        files = {f"d{i}/x/y/z/empty.txt": "" for i in range(30)}
+        root = make_project(self.tmp, None, files)
+        with mock.patch("omi_skills.setup.use_cases.detect._has_app_file") as scan:
+            result = detect(root, self.tree)
+        self.assertEqual(result["config"]["apps"], [])
+        self.assertEqual(scan.call_count, 0)
 
 if __name__ == "__main__":
     unittest.main()
