@@ -439,11 +439,18 @@ class Registrar(unittest.TestCase):
 
 
 class _Files:
-    def __init__(self, texts):
+    def __init__(self, texts, repo="shop", folders=()):
         self.texts, self.reads = texts, {}
+        self.repo, self.folders = repo, set(folders)
 
     def has_repo(self):
         return True
+
+    def repo_name(self):
+        return self.repo
+
+    def is_folder(self, path):
+        return path in self.folders
 
     def is_file(self, path):
         return path in self.texts
@@ -457,6 +464,73 @@ class _Files:
     def read(self, path):
         self.reads[path] = self.reads.get(path, 0) + 1
         return self.texts[path]
+
+
+class OwnFolder(unittest.TestCase):
+    EXPECTED = "Task 1: shop/web/a.ts starts with the repo's own folder: write web/a.ts"
+
+    def _check_repo(self, plan, repo):
+        return check(plans_ports(None, repo.parent, repo), plan)
+
+    def _plan(self, *lines):
+        return parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n" + "".join(lines))
+
+    def test_create_starting_with_repo_own_folder_is_refused_once(self):
+        plan = self._plan("- Create: `shop/web/a.ts`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "shop"
+            repo.mkdir()
+            found = self._check_repo(plan, repo)
+        self.assertEqual([f["line"] for f in found], [self.EXPECTED])
+        self.assertEqual([(f["kind"], f["reason"]) for f in found],
+                         [("path", "starts with the repo's own folder: write web/a.ts")])
+
+    def test_modify_and_test_starting_with_repo_own_folder_have_one_finding_each(self):
+        for action in ("Modify", "Test"):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as tmp:
+                plan = self._plan(f"- {action}: `shop/web/a.ts`\n")
+                repo = Path(tmp) / "shop"
+                repo.mkdir()
+                found = self._check_repo(plan, repo)
+            self.assertEqual([f["line"] for f in found], [self.EXPECTED])
+
+    def test_repo_with_a_folder_of_its_own_name_accepts_its_paths(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Create: `shop/web/a.ts`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `shop/web/a.ts`\n"
+                          "- Test: `shop/web/a.test.ts`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "shop"
+            (repo / "shop").mkdir(parents=True)
+            found = self._check_repo(plan, repo)
+        self.assertEqual(found, [])
+
+    def test_earlier_create_of_own_folder_package_file_is_still_refused(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Create: `shop/__init__.py`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `shop/__init__.py`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "shop"
+            repo.mkdir()
+            found = self._check_repo(plan, repo)
+        expected = "starts with the repo's own folder: write __init__.py"
+        self.assertEqual([(f["task"], f["kind"], f["reason"]) for f in found],
+                         [(1, "path", expected), (2, "path", expected)])
+        self.assertEqual([f["line"] for f in found],
+                         [f"Task {n}: shop/__init__.py {expected}" for n in (1, 2)])
+
+    def test_path_with_repo_name_in_the_middle_is_not_refused(self):
+        plan = parse_plan("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                          "- Create: `web/shop/a.ts`\n\n"
+                          "### Task 2: B\n\n**Files:**\n"
+                          "- Modify: `web/shop/a.ts`\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "shop"
+            repo.mkdir()
+            found = self._check_repo(plan, repo)
+        self.assertEqual(found, [])
 
 
 class E2eReach(unittest.TestCase):

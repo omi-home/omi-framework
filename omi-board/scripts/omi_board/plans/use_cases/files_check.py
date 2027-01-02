@@ -8,7 +8,7 @@ from ..domain.e2e_usage import commands as e2e_commands, prepare as prepare_e2e
 from ..domain.file_notes import deleted_modules, moved_names
 from ..domain.files_fix import add_tests
 from ..domain.importers import importers
-from ..domain.plan_paths import is_test, path_error
+from ..domain.plan_paths import is_test, own_folder, path_error
 from ..domain.registrars import registrars
 from ..domain.run_steps import line, run_steps, runs_serially, runs_whole_folder
 from ..domain.step_paths import unlisted
@@ -21,6 +21,8 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
         return []
     creates = {path for task in plan["tasks"] for action, path in task["files"] if action == "create"}
     known = lambda path: p.files.is_file(path) or path in creates   # noqa: E731 - one-line predicate
+    repo_name = p.files.repo_name()
+    has_own_folder = bool(repo_name) and p.files.is_folder(repo_name)
     tests, out = p.files.tests(), []
     created_before: dict[int | str, set[str]] = {}
     seen: set[str] = set()
@@ -38,7 +40,19 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
         if task is not None and task_row["number"] != task:
             continue
         covered = {path for _, path in task_row["files"]} | set(task_row.get("unaffected", []))
+        own = {}
+        if not has_own_folder:
+            for action, path in task_row["files"]:
+                if action in ("create", "modify", "test") and path not in own:
+                    rest = own_folder(path, repo_name)
+                    if rest:
+                        reason = f"starts with the repo's own folder: write {rest}"
+                        own[path] = reason
+                        finding = {"task": task_row["number"], "kind": "path", "path": path, "reason": reason}
+                        out.append({**finding, "line": line(finding)})
         for module in dict.fromkeys(path for action, path in task_row["files"] if action == "modify"):
+            if module in own:
+                continue
             if not p.files.is_file(module) and module not in created_before[task_row["number"]]:
                 finding = {"task": task_row["number"], "kind": "path", "path": module,
                            "reason": path_error(module)

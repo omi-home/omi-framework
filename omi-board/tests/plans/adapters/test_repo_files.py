@@ -46,6 +46,20 @@ def test_workspace_repos_are_the_git_repos_of_the_apps(tmp_path):
     assert RepoFiles(make_root(tmp_path / "bare")).workspace_repos() == []
 
 
+def test_repo_name_and_is_folder(tmp_path):
+    root = make_root(tmp_path)
+    repo = root / "sandbox" / "shop"
+    (repo / "shop" / "web").mkdir(parents=True)
+    files = RepoFiles(root, repo)
+    assert files.repo_name() == "shop"
+    assert files.is_folder("shop")
+    assert files.is_folder("shop/web")
+    assert not files.is_folder("web")
+    assert not files.is_folder("shop/web/a.ts")
+    assert RepoFiles(root).repo_name() == ""
+    assert not RepoFiles(root, repo).is_folder("sandbox")
+
+
 def test_relative_is_file_and_id_prefix(tmp_path):
     root = make_root(tmp_path, {"board": {"idPrefix": "SHOP"}})
     (root / "docs").mkdir()

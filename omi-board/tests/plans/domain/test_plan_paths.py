@@ -1,7 +1,7 @@
 """plans.domain.plan_paths: the path rules of a Modify line."""
 import unittest
 
-from omi_board.plans.domain.plan_paths import is_test, path_error
+from omi_board.plans.domain.plan_paths import is_test, own_folder, path_error
 
 
 class PlanPaths(unittest.TestCase):
@@ -22,6 +22,23 @@ class PlanPaths(unittest.TestCase):
         self.assertTrue(is_test("pkg/x_test.py"))
         self.assertFalse(is_test("pkg/use_x.py"))
         self.assertFalse(is_test("pkg/foo.py"))
+
+    def test_is_test_knows_companion_test_files_of_other_stacks(self):
+        for path in ("pkg/a.test.ts", "pkg/a.spec.jsx", "pkg/a.test.tsx", "pkg/a.spec.mjs",
+                     "pkg/a_test.go", "pkg/ATests.cs", "pkg/Tests.cs"):
+            with self.subTest(path=path):
+                self.assertTrue(is_test(path))
+        for path in ("pkg/attest.ts", "pkg/latest.go", "pkg/atest.go"):
+            with self.subTest(path=path):
+                self.assertFalse(is_test(path))
+
+    def test_own_folder(self):
+        self.assertEqual(own_folder("shop/web/a.ts", "shop"), "web/a.ts")
+        self.assertEqual(own_folder("shop/__init__.py", "sandbox/shop"), "__init__.py")
+        self.assertIsNone(own_folder("web/shop/a.ts", "shop"))
+        self.assertIsNone(own_folder("shop", "shop"))
+        self.assertIsNone(own_folder("shop/", "shop"))
+        self.assertIsNone(own_folder("web/a.ts", "shop"))
 
 
 if __name__ == "__main__":

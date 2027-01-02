@@ -35,6 +35,13 @@ class RepoFiles:
     def is_file(self, rel):
         return (self.root / rel).is_file() or (self.repo_dir is not None and (self.repo_dir / rel).is_file())
 
+    def is_folder(self, rel):
+        base = self.repo_dir if self.repo_dir is not None else self.root
+        return (base / rel).is_dir()
+
+    def repo_name(self):
+        return self.repo_dir.name if self.repo_dir is not None else ""
+
     def id_prefix(self):
         return id_prefix(self.root)
 

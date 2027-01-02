@@ -140,6 +140,20 @@ class Check(unittest.TestCase):
         self.assertIn(caller_line, out.splitlines())
         self.assertIn(caller_line, [f["line"] for f in parsed["missing"]])
 
+    def test_own_folder_line_is_printed_and_exit_code_stays_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "shop").mkdir()
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `shop/web/a.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "shop")
+            parsed = run_cli_json(root, "files-check", "docs/plans/p.md", "--repo", "shop")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "Task 1: shop/web/a.ts starts with the repo's own folder: write web/a.ts")
+        self.assertEqual([f["line"] for f in parsed["missing"]], [out.strip()])
+
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
