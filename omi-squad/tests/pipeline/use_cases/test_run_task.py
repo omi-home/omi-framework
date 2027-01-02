@@ -369,6 +369,48 @@ class ProofNudge(PipelineBase):
         self.assertEqual(stop.kind, "merged", stop.detail)
         self.assertEqual(self._messages()[-1], self.NUDGE)
 
+    def test_quota_stop_while_the_proof_is_asked_for_costs_no_second_request(self):
+        # Catches (F-393): the round a usage limit stopped, given again by the next `run`, asking for the
+        # proof a second time once its report still lacks it.
+        self.fake.engineer_lint_plan = [self._unproven(4)]
+        with mock.patch.object(run_task_use.fix_round_use, "fix_round",
+                               side_effect=[Stop("OMI-2", "quota", "resting")]):
+            stop = self._run({"proof": self.PROOF}, {"proof": ()})   # the round again writes no proof either
+        self.assertEqual((stop.kind, stop.detail), ("quota", "resting"))
+        self.assertNotIn("proof_nudged", RunState(self.sq).load("OMI-2"))
+        # what the real round and stop saved (a mocked fix_round writes no state): the next `run` gives it again
+        state = RunState(self.sq).load("OMI-2")
+        state.update(round_file="proof-nudge.md", round_counted=False, stage_before_wait="fixing")
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "ready")
+        self.board.move_status("OMI-2", "todo")
+        stop = run_task(self.ports(), self.sq, "OMI-2")
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual(self._messages(), [self.NUDGE])   # the round again, never a second request
+
+    def test_infra_stop_while_the_proof_is_asked_for_costs_no_second_request(self):
+        # Catches (F-393): the `gate` an infra stop names (the round died after the engineer wrote its
+        # report) asking for the proof a second time when the report still lacks it.
+        self.fake.engineer_lint_plan = [self._unproven(4)]
+        with mock.patch.object(run_task_use.fix_round_use, "fix_round",
+                               side_effect=[InfraError("docker down")]):
+            with self.assertRaises(InfraError):
+                self._run({"proof": self.PROOF})
+        self.assertNotIn("proof_nudged", RunState(self.sq).load("OMI-2"))
+        # what the round and the stop saved: the nudge round's report (no proof), parked at infra
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: DONE\nRulings: none\n", encoding="utf-8")
+        state = RunState(self.sq).load("OMI-2")
+        state.update(last_stop="infra", round_file="proof-nudge.md", round_counted=False,
+                     stage_before_wait="fixing")
+        RunState(self.sq).save("OMI-2", state)
+        self.board.move_stage("OMI-2", "waiting")
+        ports = self.ports()
+        agents = mock.Mock(wraps=ports.agents)
+        agents.rescue = mock.Mock()   # the work is on the hub already; the rescue is another test's
+        stop = run_task(dataclasses.replace(ports, agents=agents), self.sq, "OMI-2", start="recover")
+        self.assertEqual(stop.kind, "merged", stop.detail)
+        self.assertEqual(self._messages(), [])   # no second request after the one the round took
+
     def test_twenty_five_unproven_branches_show_twenty_and_the_count(self):
         # Catches: flooding the message with every branch, or dropping the rest without saying how many.
         stop, message = self._capture_nudge(({"proof": self.PROOF}, {"proof": self.PROOF}), *range(1, 26))

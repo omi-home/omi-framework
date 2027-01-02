@@ -98,11 +98,18 @@ class Stops(unittest.TestCase):
                 with self.subTest(stage=stage, round_file=round_file):
                     self.assertEqual(self._after_quota(stage, True, round_file), "gate")
 
-    def test_after_quota_at_the_gate_or_review_without_a_report_starts_over(self):
-        for stage in ("gate", "review"):
+    def test_after_quota_at_the_review_gates_whatever_the_report_says(self):
+        # Catches: a quota stop at the review of a task whose report is not DONE (its engineer asked a
+        # question) starting over, so a second engineer run throws the finished work away.
+        for has_report in (True, False):
             for round_file in (None, "fix-1.md"):
-                with self.subTest(stage=stage, round_file=round_file):
-                    self.assertIsNone(self._after_quota(stage, False, round_file))
+                with self.subTest(has_report=has_report, round_file=round_file):
+                    self.assertEqual(self._after_quota("review", has_report, round_file), "gate")
+
+    def test_after_quota_at_the_gate_without_a_report_starts_over(self):
+        for round_file in (None, "fix-1.md"):
+            with self.subTest(round_file=round_file):
+                self.assertIsNone(self._after_quota("gate", False, round_file))
 
     def test_after_quota_at_fixing_with_a_file_fixes(self):
         for has_report in (True, False):

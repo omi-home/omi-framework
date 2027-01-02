@@ -51,13 +51,16 @@ def test_repo_name_and_is_folder(tmp_path):
     repo = root / "sandbox" / "shop"
     (repo / "shop" / "web").mkdir(parents=True)
     files = RepoFiles(root, repo)
-    assert files.repo_name() == "shop"
+    assert files.repo_name() == "sandbox/shop"
     assert files.is_folder("shop")
     assert files.is_folder("shop/web")
     assert not files.is_folder("web")
     assert not files.is_folder("shop/web/a.ts")
     assert RepoFiles(root).repo_name() == ""
     assert not RepoFiles(root, repo).is_folder("sandbox")
+    assert not RepoFiles(root, repo).is_folder("sandbox/shop")   # is_folder stays relative to the repo
+    assert RepoFiles(root, root).repo_name() == root.name
+    assert RepoFiles(root, tmp_path.parent / "outside").repo_name() == "outside"
 
 
 def test_relative_is_file_and_id_prefix(tmp_path):

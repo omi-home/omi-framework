@@ -154,6 +154,29 @@ class Quota(PipelineBase):
         self.assertEqual(len(self.fake.harness_argvs("reviewer")), 1)
         self.assertIn(commit, git(self.fake.hub(), "rev-list", "develop").split())
 
+    def test_run_after_a_quota_at_the_review_of_a_task_without_a_done_report_merges_it(self):
+        # Catches: the run after the limit dispatching a reviewed task again because its report is not
+        # DONE (its engineer asked a question), so a second engineer run throws the work away.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // mine\n"},
+                                                 status="NEEDS_DECISION", question="may I also touch shared.go?")
+        self.assertEqual(self.kinds(run(self.ports(), self.sq, ["OMI-2"])), [("OMI-2", "needs_decision")])
+        self.board.call("edit", "OMI-2", "--file", "modify:shared.go")   # main answered: Files corrected
+        self.limited = {"tok-A", "tok-B"}   # the gate passes, every reviewer is limited
+        code, out, err = run_cli(self.sq.root, "gate", "OMI-2")
+        self.assertEqual(code, 10, err)
+        self.assertIn("OMI-2 quota:", out)
+        state = RunState(self.sq).load("OMI-2")
+        self.assertEqual((state["last_stop"], state["stage_before_wait"]), ("quota", "review"))
+        self._freed()
+        self._lift()
+        self.fake.agent = self.fake.agent_writes({"a.go": "package a // thrown away\n"})
+        stops = run(self.ports(), self.sq, ["OMI-2"])
+        self.assertEqual(self.kinds(stops), [("OMI-2", "merged")], stops)
+        self.assertEqual(len(self.fake.harness_argvs()), 1)   # one engineer run in all
+        self.assertIn("NEEDS_DECISION",
+                      (self.fake.runs("OMI-2") / "report.md").read_text(encoding="utf-8"))
+
     def test_run_after_a_limited_fix_round_gives_the_same_file_again(self):
         # Catches: the fix message lost, the branch reset, or an older `stage_before_wait` (`review`, of the findings
         # stop) sending the unfixed work to the gate.

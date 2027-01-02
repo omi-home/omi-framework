@@ -206,6 +206,14 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         start = after_quota
         if start == "fix":
             message_file = f"/runs/{key}/{p.state.load(key)['round_file']}"
+    if (start == "fix" and message_file and PurePath(message_file).name == "proof-nudge.md") \
+            or (start == "recover" and p.state.load(key).get("last_stop") == "infra"
+                and p.state.load(key).get("round_file") == "proof-nudge.md"):
+        # The proof request goes out again (a usage limit stopped its round) or the `gate` an infra stop
+        # named resumes it: the task keeps its one request, as `_nudge_proof` promises.
+        state = p.state.load(key)
+        state["proof_nudged"] = True
+        p.state.save(key, state)
     # No engineer runs at this start: `run --profile` holds for its next counted round, and the later ones prefer it.
     named = profile if after_quota == "gate" else None
     reset = None

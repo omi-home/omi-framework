@@ -29,6 +29,8 @@ def check_web(cfg, files: FileSource, reader: WebReader) -> list[Violation]:
         rel_set = set(rels)
         aliases = reader.aliases(_tsconfig(cfg, app, files), any(r.startswith("src/") for r in rels))
         for rel in rels:
+            if rel.startswith("public/"):
+                continue   # static files of a web app: the stack's layout and naming rules leave them alone
             prel = app.project_path(rel)
             try:
                 text = files.read(cfg.root / prel)

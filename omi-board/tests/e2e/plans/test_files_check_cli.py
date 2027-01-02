@@ -1,6 +1,7 @@
 """`files-check` end to end: JSON output and no board lock."""
 import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import (CHECK_MODULE as ITEMS, CHECK_PLAN as PLAN, make_check_repo as _repo, make_root, run_cli,
                      run_cli_json)
@@ -153,6 +154,60 @@ class Check(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "Task 1: shop/web/a.ts starts with the repo's own folder: write web/a.ts")
         self.assertEqual([f["line"] for f in parsed["missing"]], [out.strip()])
+
+    def test_own_folder_at_the_workspace_root_repo_stays(self):
+        # `--repo .` in a workspace folder `shop`: the repo is the workspace itself, its name still counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(Path(tmp) / "shop")
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `shop/web/a.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", ".")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "Task 1: shop/web/a.ts starts with the repo's own folder: write web/a.ts")
+
+    def test_own_folder_of_a_nested_repo_refuses_the_workspace_paths(self):
+        # `--repo sandbox/shop`: a plan that writes paths from the workspace root, prefixed by the repo's
+        # own path, is refused once per path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "sandbox" / "shop").mkdir(parents=True)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `sandbox/shop/web/a.ts`\n\n"
+                                 "### Task 2: B\n\n**Files:**\n"
+                                 "- Modify: `sandbox/shop/web/b.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "sandbox/shop")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip().splitlines(), [
+            "Task 1: sandbox/shop/web/a.ts starts with the repo's own folder: write web/a.ts",
+            "Task 2: sandbox/shop/web/b.ts starts with the repo's own folder: write web/b.ts"])
+
+    def test_own_folder_of_a_nested_repo_refuses_the_prefixed_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "sandbox" / "shop").mkdir(parents=True)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `shop/web/a.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "sandbox/shop")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "Task 1: shop/web/a.ts starts with the repo's own folder: write web/a.ts")
+
+    def test_own_folder_of_a_nested_repo_leaves_the_repo_paths_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            (root / "sandbox" / "shop").mkdir(parents=True)
+            (root / "docs/plans").mkdir(parents=True)
+            plan_file = root / "docs/plans/p.md"
+            plan_file.write_text("# P Plan\n\n### Task 1: A\n\n**Files:**\n"
+                                 "- Create: `web/a.ts`\n", encoding="utf-8")
+            code, out, err = run_cli(root, "files-check", "docs/plans/p.md", "--repo", "sandbox/shop")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "(no missing tests)")
 
     def test_cli_json(self):
         with tempfile.TemporaryDirectory() as tmp:

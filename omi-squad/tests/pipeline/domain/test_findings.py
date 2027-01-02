@@ -172,6 +172,11 @@ class ClosedFindings(unittest.TestCase):
         line = "- a.go:L9: risk: the leak is not closed (fixed in abc1234)"
         self.assertEqual(self._counts(line), [])
 
+    def test_not_closed_with_a_year_at_the_end_stays_open(self):
+        # Catches (F-394): `(fixed in 2026)` names a date, not a commit: the finding stays open.
+        line = "- a.go:L9: risk: the leak is not closed (fixed in 2026)"
+        self.assertEqual(self._counts(line), [("risk", line)])
+
     def test_partly_partially_and_not_fully_fixed_are_open(self):
         for tail in ("— partly fixed", "— partially fixed", "— not fully fixed"):
             line = f"- a.go:L9: risk: the leak {tail}"

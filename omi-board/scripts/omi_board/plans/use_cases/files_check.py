@@ -22,7 +22,6 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
     creates = {path for task in plan["tasks"] for action, path in task["files"] if action == "create"}
     known = lambda path: p.files.is_file(path) or path in creates   # noqa: E731 - one-line predicate
     repo_name = p.files.repo_name()
-    has_own_folder = bool(repo_name) and p.files.is_folder(repo_name)
     tests, out = p.files.tests(), []
     created_before: dict[int | str, set[str]] = {}
     seen: set[str] = set()
@@ -40,16 +39,17 @@ def check(p: Ports, plan: dict, task: int | str | None = None) -> list[dict]:
         if task is not None and task_row["number"] != task:
             continue
         covered = {path for _, path in task_row["files"]} | set(task_row.get("unaffected", []))
-        own = {}
-        if not has_own_folder:
-            for action, path in task_row["files"]:
-                if action in ("create", "modify", "test") and path not in own:
-                    rest = own_folder(path, repo_name)
-                    if rest:
-                        reason = f"starts with the repo's own folder: write {rest}"
-                        own[path] = reason
-                        finding = {"task": task_row["number"], "kind": "path", "path": path, "reason": reason}
-                        out.append({**finding, "line": line(finding)})
+        own: set[str] = set()
+        for action, path in task_row["files"]:
+            if action not in ("create", "modify", "test") or path in own:
+                continue
+            rest = own_folder(path, repo_name)
+            if not rest or p.files.is_folder(path.removesuffix(rest).rstrip("/")):
+                continue   # the repo holds that folder: the first part of the written path, inside it
+            own.add(path)
+            reason = f"starts with the repo's own folder: write {rest}"
+            finding = {"task": task_row["number"], "kind": "path", "path": path, "reason": reason}
+            out.append({**finding, "line": line(finding)})
         for module in dict.fromkeys(path for action, path in task_row["files"] if action == "modify"):
             if module in own:
                 continue

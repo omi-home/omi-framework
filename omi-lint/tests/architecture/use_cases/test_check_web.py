@@ -158,6 +158,19 @@ class CheckWeb(unittest.TestCase):
         (v,) = self.both("react", files)
         self.assertEqual((v.rule, v.line), ("sections", 2))
 
+    def test_public_files_are_left_alone(self):
+        # Catches: a divider in `public/` (and a mirror-less public test) reported, though layout and
+        # naming allow every file under `public/` at the app's root.
+        files = react()
+        files["public/vendor/x.js"] = "export {};\n// ------ part two\n"
+        files["public/a.test.js"] = ""
+        self.assertEqual(self.both("react", files), [])
+        files["src/public/vendor/x.js"] = "export {};\n// ------ part two\n"
+        files["src/public/a.test.js"] = ""
+        found = self.both("react", files)
+        self.assertEqual([(v.rule, v.path) for v in found],
+                         [("mirror", "src/public/a.test.js"), ("sections", "src/public/vendor/x.js")])
+
     def test_catch_all_paths_still_reports_model_importing_react(self):
         files = react()
         files["tsconfig.json"] = '{"compilerOptions": {"paths": {"*": ["types/*"], "@/*": ["./src/*"]}}}'

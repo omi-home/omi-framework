@@ -35,10 +35,15 @@ class PlanPaths(unittest.TestCase):
     def test_own_folder(self):
         self.assertEqual(own_folder("shop/web/a.ts", "shop"), "web/a.ts")
         self.assertEqual(own_folder("shop/__init__.py", "sandbox/shop"), "__init__.py")
+        self.assertEqual(own_folder("sandbox/shop/web/a.ts", "sandbox/shop"), "web/a.ts")
+        self.assertEqual(own_folder("sandbox/shop/web/b.ts", "sandbox/shop"), "web/b.ts")
         self.assertIsNone(own_folder("web/shop/a.ts", "shop"))
         self.assertIsNone(own_folder("shop", "shop"))
         self.assertIsNone(own_folder("shop/", "shop"))
         self.assertIsNone(own_folder("web/a.ts", "shop"))
+        self.assertIsNone(own_folder("web/a.ts", "sandbox/shop"))
+        self.assertIsNone(own_folder("sandbox/shop/", "sandbox/shop"))
+        self.assertIsNone(own_folder("sandbox/other/a.ts", "sandbox/shop"))
 
 
 if __name__ == "__main__":

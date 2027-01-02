@@ -24,7 +24,12 @@ def is_test(path: str) -> bool:
 
 
 def own_folder(path: str, repo: str) -> str | None:
-    """`path` without its first part when that part is the last part of `repo` and something follows it."""
+    """`path` without the repo's own folder at its start: the whole `repo` path (a nested repo, from the
+    workspace) first, else its last part; None when neither is the first part of `path`."""
+    if repo and path.startswith(repo.rstrip("/") + "/"):
+        rest = path[len(repo.rstrip("/")) + 1:]
+        if rest:
+            return rest
     first, sep, rest = path.partition("/")
     name = repo.rstrip("/").split("/")[-1]
     return rest if sep and rest and name and first == name else None

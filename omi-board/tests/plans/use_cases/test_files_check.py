@@ -439,18 +439,17 @@ class Registrar(unittest.TestCase):
 
 
 class _Files:
-    def __init__(self, texts, repo="shop", folders=()):
+    def __init__(self, texts):
         self.texts, self.reads = texts, {}
-        self.repo, self.folders = repo, set(folders)
 
     def has_repo(self):
         return True
 
     def repo_name(self):
-        return self.repo
+        return ""
 
     def is_folder(self, path):
-        return path in self.folders
+        return False
 
     def is_file(self, path):
         return path in self.texts
