@@ -11,6 +11,21 @@ _WORDS_BEFORE_CALL = ("await", "case", "return", "typeof", "void")
 _WORD = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
 
 
+def _string_end(text: str, i: int) -> int:
+    """Index just past the string whose quote is at i; a `'` or `"` one ends at its line break."""
+    q = text[i]
+    i += 1
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == q:
+            return i + 1
+        if c == "\n" and q != "`":
+            return i
+        i += 2 if c == "\\" else 1
+    return i
+
+
 def _mask_comments(text: str) -> str:
     """Comments blanked to spaces, line breaks kept, strings left whole."""
     out = list(text)
@@ -18,15 +33,7 @@ def _mask_comments(text: str) -> str:
     while i < n:
         c = text[i]
         if c in "\"'`":
-            i += 1
-            while i < n:
-                if text[i] == "\\":
-                    i += 2
-                elif text[i] == c:
-                    i += 1
-                    break
-                else:
-                    i += 1
+            i = _string_end(text, i)
         elif text.startswith("//", i):
             j = text.find("\n", i)
             j = n if j == -1 else j
@@ -49,15 +56,7 @@ def _closing(text: str, i: int) -> int | None:
     while i < n:
         c = text[i]
         if c in "\"'`":
-            i += 1
-            while i < n:
-                if text[i] == "\\":
-                    i += 2
-                elif text[i] == c:
-                    i += 1
-                    break
-                else:
-                    i += 1
+            i = _string_end(text, i)
             continue
         if c == "(":
             depth += 1
@@ -85,19 +84,22 @@ class WebImports:
     def fetch_calls(self, text: str) -> list[int]:
         """Lines with a call of the global `fetch(`, comments and fetch signatures left out."""
         clean = _mask_comments(text)
-        lines = text.splitlines()
         out = []
-        for match in _FETCH.finditer(clean):
-            line = text.count("\n", 0, match.start()) + 1
-            if lines[line - 1].lstrip().startswith(_COMMENT_LINE):
-                continue
-            if self._is_call(clean, match):
-                out.append(line)
+        at = 0
+        for line, raw in enumerate(text.splitlines(keepends=True), 1):
+            # the calls are found in the original text, as before; the masked one answers,
+            # per `fetch(`, whether it is a signature or a definition, and a line reports once.
+            if not raw.lstrip().startswith(_COMMENT_LINE):
+                for found in _FETCH.finditer(raw):
+                    if self._is_call(clean, at + found.start(), at + found.end()):
+                        out.append(line)
+                        break
+            at += len(raw)
         return out
 
     @staticmethod
-    def _is_call(clean: str, match) -> bool:
-        close = _closing(clean, match.end() - 1)
+    def _is_call(clean: str, start: int, end: int) -> bool:
+        close = _closing(clean, end - 1)
         if close is None:
             return True
         i = close + 1
@@ -108,7 +110,7 @@ class WebImports:
             return False
         if after != ":":
             return True
-        i = match.start() - 1
+        i = start - 1
         while i >= 0 and clean[i].isspace():
             i -= 1
         last = clean[i] if i >= 0 else ""
@@ -116,8 +118,8 @@ class WebImports:
             last = "=>"
         if last == "=>" or last in _OPERATORS:
             return True
-        line_start = clean.rfind("\n", 0, match.start()) + 1
-        word = _WORD.search(clean[line_start:match.start()])
+        line_start = clean.rfind("\n", 0, start) + 1
+        word = _WORD.search(clean[line_start:start])
         return word is not None and word.group(1) in _WORDS_BEFORE_CALL
 
     def aliases(self, tsconfig: str | None, has_src: bool) -> dict[str, str]:

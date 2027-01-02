@@ -117,6 +117,37 @@ class FetchCalls(unittest.TestCase):
     def test_unclosed_bracket_is_a_call(self):
         self.assertEqual(R.fetch_calls("fetch(a"), [1])
 
+    def test_call_after_regex_quote_and_string_comment(self):
+        self.assertEqual(R.fetch_calls("const q = /'/;\nconst g = 'src/*';\nawait fetch(a);"), [3])
+
+    def test_call_after_jsx_apostrophe_and_string_comment(self):
+        text = "const t = <p>Don't</p>;\nconst g = 'src/*';\nawait fetch(a);"
+        self.assertEqual(R.fetch_calls(text), [3])
+
+    def test_two_calls_on_one_line_report_once(self):
+        self.assertEqual(R.fetch_calls("ok ? fetch(a) : fetch(b)"), [1])
+
+    def test_signature_and_call_on_one_line_report_once(self):
+        self.assertEqual(R.fetch_calls("interface A { fetch(a: string): P } const r = fetch(b);"), [1])
+
+    def test_operator_in_line_comment_above_member_gives_nothing(self):
+        text = "interface A {\n  a: string // or b |\n  fetch(a: string): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_close_bracket_in_member_string_gives_nothing(self):
+        text = "interface A {\n  fetch(a: ')'): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_call_after_url_string(self):
+        self.assertEqual(R.fetch_calls("x('http://a'); fetch(b)"), [1])
+
+    def test_signature_after_bogus_quotes_gives_nothing(self):
+        text = "const q = /'/;\nconst g = 'src/*';\ninterface A {\n  fetch(a: string): P\n}"
+        self.assertEqual(R.fetch_calls(text), [])
+
+    def test_fetch_in_mid_line_comment_is_reported(self):
+        self.assertEqual(R.fetch_calls("x(); /* fetch(a) */"), [1])
+
 
 class Aliases(unittest.TestCase):
     def test_reads_tsconfig(self):
