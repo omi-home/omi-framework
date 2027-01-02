@@ -108,6 +108,10 @@ Without `--domain` the domain is guessed and can misroute ("font" hits two domai
   file and re-run without `--force`.
 - **Building a page:** read `MASTER.md`; a `pages/<page>.md` file overrides it.
 
+## Implementation
+
+Raw colours, sizes and shadows live only in the app's tokens file; other files name the tokens. A new value is a change of that file, not an inline style or a one-off value in a component or CSS file.
+
 ## Before delivering app UI
 
 Read `references/pro-rules.md` and run its Pre-Delivery Checklist (icons, interaction

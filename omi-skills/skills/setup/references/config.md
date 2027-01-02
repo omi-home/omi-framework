@@ -144,6 +144,8 @@ line and the `...omi` entry to add; for Go it prints the template's `linters:` b
 `package.json`) counts as the app's own: only `eslint.omi.mjs` is written, with a note that eslint 9+
 needs an `eslint.config.*`. It installs nothing; it prints the one install command.
 
+Style tokens (`react`, `nextjs`): `<omi-setup> lint --app <path> --tokens <file>` uses `--tokens` to name the app's tokens file, writes `check-tokens.mjs` and adds its command to `apps[].lint` once, with `skills.architecture` off too; no new field is added to `.omi/omi-setting.json`. Every raw style value outside the tokens file then stops the gate, except a line marked `tokens-ok: <reason>`.
+
 ## Database projects (stack `database`, PostgreSQL)
 
 A database's `CREATE` files are its source of truth; new projects have no hand-written

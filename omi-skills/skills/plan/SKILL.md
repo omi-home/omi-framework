@@ -55,6 +55,9 @@ test missing from both.
   each neighbour it calls.
 - Before writing Files, grep for every copy and every plugin that uses what the task
   changes: a rule with a copy left behind is the most common fault of a plan.
+- A plan with a new interface makes the tokens file in its first task and turns the
+  check on there with `--tokens`: `<omi-setup> lint --app <path> --tokens <file>`;
+  a later task that needs a new token lists that file in its Files and changes the tokens file.
 - **A step** is one action with a checkable result: write the failing test; run it and
   see it fail; implement the minimal code; run and see it pass; commit (git projects).
 - When `.omi/omi-setting.json` has `constraints`, read that file before writing tasks; do not repeat its lines in Global Constraints, compare the plan with it before asking for approval, and ask the user which text to correct on a contradiction. An exception for one plan belongs in the project file.

@@ -80,9 +80,9 @@ Modes:
       `use_cases` or `adapters` (only its `domain`/`ports`, or `shared`). In a React
       or Next.js app `use-cases` call `api`, and `components` never do.
    3. No flat feature files: inside a feature, code lives only in its stack's layout:
-      Python `domain/`, `use_cases/`, `adapters/`, `ports.py`; Go `domain/`,
-      `usecase/`, `adapter/<technology>/`; React and Next.js
-      `features/<feature>/{model,use-cases,api,components}`.
+       Python `domain/`, `use_cases/`, `adapters/`, `ports.py`; Go `domain/`,
+       `usecase/`, `adapter/<technology>/`; TypeScript `src/features/<feature>/{domain,use-cases,adapters}` and `ports.ts`;
+       React and Next.js `features/<feature>/{model,use-cases,api,components}`.
       An app with `layers` in `.omi/omi-setting.json` (`skills.apps[]`) or a layer table
       in the task packet's Global Constraints is judged by that table in place of rules 2 and 3;
       rules 1, 4, 5 and 6 stay. A flat path that the task's Files fixed is one `risk` that ends

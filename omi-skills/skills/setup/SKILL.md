@@ -41,7 +41,8 @@ defaults and rules before writing anything.
 
 Run `<omi-setup> detect`. It finds each app folder and its stack from the files that prove
 it (`go.mod`; `pyproject.toml`, `requirements.txt`, `setup.py`; `*.csproj`, `*.sln`;
-`package.json` with `next` or `react`; `database/<name>/` holding `*/tables/*.sql` as a
+`package.json` with `next`, `react` or `typescript`, or a `tsconfig.json` without `next`/`react`;
+`database/<name>/` holding `*/tables/*.sql` as a
 PostgreSQL database project), the database from the drivers in the dependency
 files, a migrations folder that is not the stack's default, and verify commands (a root
 `Makefile` `test` target, else the stack's parallel test command (references/config.md) for apps that have tests, else the
@@ -87,12 +88,17 @@ uses but keeps no database project for), offer the skeleton; ask before running 
   --stack database --database postgres`. The `database` skill moves the schema into it.
   SQL Server has no database project yet: keep its migrations.
 - `scaffold` never overwrites a file and prints what it created. Never move existing files. When a Go project already has another layout, offer to write its `layers` table and do not move its files; `scaffold` and `lint` refuse an app with `layers` and write nothing there.
-- For each `go`, `react` or `nextjs` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
+- For each `go`, `react`, `nextjs` or `typescript` app, offer `<omi-setup> lint --app <path>`: it needs `"architecture": true` (else it
   refuses, exit 1), writes the
   linter config the app lacks and adds the lint command to its `lint`, moving it there when `verify` holds it. An existing config
   stays as it is; show the user the lines it prints to add (for Go, the `linters:` block to merge into
   its own golangci config, unless that already holds both `domain` and `usecase` globs). It installs nothing: tell the
   user the install command it prints.
+- For a `react` or `nextjs` app that has a tokens file, or after the first task that makes one,
+  offer `<omi-setup> lint --app <path> --tokens <file>`: `--tokens` names that tokens file
+  relative to the app and writes the style check into the app, adding its command to `lint` once,
+  even with `architecture` off. Every style value outside that tokens file then stops the gate;
+  the exception is one line marked `tokens-ok: <reason>`.
 
 ## 5. Baseline
 

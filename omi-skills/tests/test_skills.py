@@ -388,6 +388,7 @@ class SkillLint(unittest.TestCase):
         for term in ("In a React or Next.js app `use-cases` call `api`, and `components` never do.",
                      "Python `domain/`, `use_cases/`, `adapters/`, `ports.py`",
                      "Go `domain/`, `usecase/`, `adapter/<technology>/`",
+                     "TypeScript `src/features/<feature>/{domain,use-cases,adapters}` and `ports.ts`",
                      "React and Next.js `features/<feature>/{model,use-cases,api,components}`",
                      "layer table in the task packet's Global Constraints",
                      "A flat path that the task's Files fixed is one `risk` that ends with",
@@ -492,6 +493,57 @@ class SkillLint(unittest.TestCase):
         for stack in ("go", "react", "nextjs", "typescript"):
             with self.subTest(stack=stack):
                 self.assertIn(f"`{stack}`", line)
+
+
+    def test_backend_names_the_typescript_reference(self):
+        # Catches: the backend skill teaching only Go, Python and .NET, so a TypeScript API is built flat.
+        text = (SKILLS / "backend/SKILL.md").read_text(encoding="utf-8")
+        desc = skill_meta(SKILLS / "backend").get("description", "")
+        self.assertIn("TypeScript", desc)
+        self.assertIn("TypeScript", text.partition("## 1. Read what applies")[0])
+        step1 = text.partition("## 1. Read what applies")[2].partition("## 2. Feature anatomy")[0]
+        self.assertIn("`typescript`", step1)
+        self.assertIn("[typescript](references/typescript.md)", step1)
+        ref = (SKILLS / "backend/references/typescript.md").read_text(encoding="utf-8")
+        for term in ("src/features/", "ports.ts", "src/entry/", "Hono", "npm test",
+                     "npx --no-install eslint .", "npx --no-install tsc --noEmit"):
+            with self.subTest(term=term):
+                self.assertIn(term, ref)
+
+    def test_setup_offers_the_style_tokens_rule(self):
+        # Catches: setup never offering --tokens, so raw style values reach the gate unchecked.
+        setup = (SKILLS / "setup/SKILL.md").read_text(encoding="utf-8")
+        config = (SKILLS / "setup/references/config.md").read_text(encoding="utf-8")
+        command = "<omi-setup> lint --app <path> --tokens <file>"
+        for name, text in (("setup/SKILL.md", setup), ("config.md", config)):
+            with self.subTest(file=name):
+                self.assertIn("tokens file", text)
+                self.assertIn(command, text)
+                self.assertIn("`--tokens`", text)
+                self.assertIn("`tokens-ok: <reason>`", text)
+        step2 = setup.partition("## 2. Detect apps")[2].partition("## 3. Write the config")[0]
+        self.assertIn("`typescript`", step2)
+        self.assertIn("`tsconfig.json`", step2)
+        step4 = setup.partition("## 4. Skeleton")[2].partition("## 5. Baseline")[0]
+        self.assertIn("`typescript`", step4)
+        self.assertIn("`react` or `nextjs`", step4)
+        self.assertIn("stops the gate", step4)
+
+    def test_ui_design_names_the_tokens_file(self):
+        # Catches: components carrying raw colours, sizes and shadows instead of naming tokens.
+        text = (SKILLS / "ui-design/SKILL.md").read_text(encoding="utf-8")
+        section = text.partition("## Implementation")[2].partition("## Before delivering app UI")[0].lower()
+        for term in ("tokens file", "raw colours", "sizes", "shadows", "a new value"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
+
+    def test_plan_makes_the_tokens_file_the_first_task(self):
+        # Catches: a plan adding a UI without turning the style check on, or adding a token in a component.
+        text = (SKILLS / "plan/SKILL.md").read_text(encoding="utf-8")
+        section = text.partition("## Tasks and steps")[2].partition("## Template")[0]
+        for term in ("tokens file", "first task", "`--tokens`", "new token", "lists that file"):
+            with self.subTest(term=term):
+                self.assertIn(term, section)
 
 
 if __name__ == "__main__":
