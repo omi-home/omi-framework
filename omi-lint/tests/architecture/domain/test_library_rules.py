@@ -32,6 +32,9 @@ class LibraryOfTest(unittest.TestCase):
         self.assertEqual(set(lr.NODE_IO_MODULES), set(dependency.JS_IO_MODULES))
         self.assertEqual(lr.WEB_HTTP_CLIENTS, ("axios", "ky", "got"))
         self.assertEqual(lr.WEB_UI_LIBRARIES, ("react", "react-dom", "next"))
+        self.assertEqual(lr.TS_FRAMEWORKS, ("express", "fastify", "hono", "koa"))
+        self.assertEqual(lr.TS_DATABASE_DRIVERS, ("better-sqlite3", "drizzle-orm", "ioredis", "kysely", "mongodb",
+                                                  "mysql2", "pg", "postgres", "@prisma/client"))
 
 
 if __name__ == "__main__":

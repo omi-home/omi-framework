@@ -702,14 +702,16 @@ class TaskGroups(unittest.TestCase):
     def test_architecture_is_clean_only_where_it_ran(self):
         # Catches: architecture reported clean for a stack it has no rule for, or for an untouched app.
         apps = [{"path": "work/py", "stack": "python"}, {"path": "work/net", "stack": "dotnet"},
+                {"path": "work/ts", "stack": "typescript"},
                 {"path": "work/db", "stack": "database", "database": "postgres"}]
         cases = ((["py/n.md"], True, False), (["net/n.md"], False, True), (["py/n.md", "net/n.md"], False, True),
-                 (["n.md"], False, False), (["db/n.md"], False, False), (["db/n.md", "py/n.md"], True, False))
+                 (["n.md"], False, False), (["db/n.md"], False, False), (["db/n.md", "py/n.md"], True, False),
+                 (["ts/n.md"], True, False))
         for number, (changed, ran, is_off) in enumerate(cases):
             with self.subTest(changed=changed):
                 ws, task_file, _ = make_task_repo(f"{self.tmp}/{number}", extra_files=dict.fromkeys(changed, "x\n"))
                 make_project(ws, {"apps": apps, "architecture": True}, dict.fromkeys(
-                    (f"work/{name}/.keep" for name in ("py", "net", "db")), ""))
+                    (f"work/{name}/.keep" for name in ("py", "net", "ts", "db")), ""))
                 clean, off = self.groups(ws, task_file)
                 self.assertEqual(("architecture" in clean, "architecture" in off), (ran, is_off))
                 _, out = run_lint(["--root", str(ws), "--task", str(task_file)])

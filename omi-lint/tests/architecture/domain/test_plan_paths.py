@@ -61,6 +61,19 @@ class PathFinding(unittest.TestCase):
         self.assertTrue(problem.endswith(": mirror"))
         self.assertIsNone(path_finding("react", rel, lambda p: p.endswith("OrderList.tsx")))
 
+    def test_typescript_flat_refused(self):
+        problem, fix = path_finding("typescript", "src/features/orders/routes.ts", NONE)
+        self.assertTrue(problem.endswith(": flat"))
+        self.assertEqual(fix, "move into orders/{domain,use-cases,adapters}/ or ports.ts")
+        for rel in ("src/features/orders/ports.ts", "src/features/orders/adapters/db.ts", "src/entry/index.ts"):
+            self.assertIsNone(path_finding("typescript", rel, NONE), rel)
+
+    def test_typescript_test_needs_a_source(self):
+        rel = "src/features/orders/domain/order.test.ts"
+        problem, _ = path_finding("typescript", rel, NONE)
+        self.assertTrue(problem.endswith(": mirror"))
+        self.assertIsNone(path_finding("typescript", rel, lambda p: p == "src/features/orders/domain/order.ts"))
+
     def test_go_declared_layers(self):
         # Catches: a created file placed by the feature folders instead of the app's table.
         self.assertIsNone(path_finding("go", "internal/domain/a.go",

@@ -137,7 +137,7 @@ def _run_plan(root: Path, plan_path: str, repo: str | None = None,
 
 
 # The stacks the architecture rules read; a database app has no code for them.
-_ARCHITECTURE_STACKS = {"plugin", "python", "go", "react", "nextjs"}
+_ARCHITECTURE_STACKS = {"plugin", "python", "go", "react", "nextjs", "typescript"}
 
 
 def _groups_ran(task: LintTask, result: CheckResult | None, report: str | None,

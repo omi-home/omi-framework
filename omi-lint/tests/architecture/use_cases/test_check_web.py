@@ -1,4 +1,4 @@
-"""check_web: flat/layers/mirror/sections over in-memory React and Next.js projects."""
+"""check_web: flat/layers/mirror/sections over in-memory React, Next.js and TypeScript API projects."""
 import tempfile
 import unittest
 
@@ -44,6 +44,19 @@ def nextjs(src):
     out["tsconfig.json"] = ('{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}' if src
                             else '{"compilerOptions": {"paths": {"@/*": ["./*"]}}}')
     return out
+
+
+def typescript():
+    return {
+        "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}',
+        "src/entry/index.ts": 'import { Hono } from "hono";\nimport { db } from "@/features/orders/adapters/db.js";\n',
+        F + "domain/order.ts": 'import { z } from "zod";\nimport { randomUUID } from "node:crypto";\n',
+        F + "domain/order.test.ts": 'import { readFileSync } from "node:fs";\n',
+        F + "ports.ts": 'import type { Order } from "./domain/order.js";\n',
+        F + "use-cases/create-order.ts": 'import type { Orders } from "../ports.js";\n',
+        F + "adapters/db.ts": 'import pg from "pg";\nimport type { Orders } from "../ports.js";\nfetch("/x");\n',
+        "src/shared/adapters/database.ts": 'import pg from "pg";\n',
+    }
 
 
 def run(stack, files, app_path="."):
@@ -184,6 +197,45 @@ class CheckWeb(unittest.TestCase):
         files[F + "components/OrderList.tsx"] = 'import a from "@/features/orders/api/orders-api";\n'
         (v,) = self.both("react", files)
         self.assertEqual(v.rule, "layers")
+
+    def test_clean_typescript(self):
+        self.assertEqual(self.both("typescript", typescript()), [])
+
+    def test_typescript_domain_imports_ports_in_every_spelling(self):
+        for spec in ("../ports", "../ports.js", "@/features/orders/ports.js"):
+            with self.subTest(spec=spec):
+                files = typescript()
+                files[F + "domain/order.ts"] = f'import type {{ Orders }} from "{spec}";\n'
+                (v,) = self.both("typescript", files)
+                self.assertEqual((v.rule, v.path, v.line, v.problem),
+                                 ("layers", F + "domain/order.ts", 1, "orders/domain imports orders/ports"))
+                self.assertIn("keep domain pure", v.fix)
+
+    def test_typescript_folder_and_entry_imports(self):
+        files = typescript()
+        files[F + "use-cases/create-order.ts"] = (
+            'import a from "../adapters";\nimport b from "../adapters/index.js";\nimport c from "../../../entry";\n')
+        found = self.both("typescript", files)
+        self.assertEqual([(v.line, v.problem) for v in found], [
+            (1, "orders/use-cases imports orders/adapters"), (2, "orders/use-cases imports orders/adapters"),
+            (3, "orders/use-cases imports entry")])
+
+    def test_typescript_use_case_calls_fetch(self):
+        files = typescript()
+        files[F + "use-cases/create-order.ts"] = "const a = 1;\nfetch('/x');\n"
+        (v,) = self.both("typescript", files)
+        self.assertEqual((v.rule, v.line, v.problem), ("layers", 2, "orders/use-cases calls fetch("))
+        self.assertEqual(v.fix, "move the call into adapters/ and reach it through ports.ts")
+
+    def test_typescript_flat_mirror_and_sections(self):
+        files = typescript()
+        files[F + "routes.ts"] = ""
+        files[F + "use-cases/refund.test.ts"] = ""
+        files[F + "domain/order.ts"] = "export {};\n// ------ part two\n"
+        found = self.both("typescript", files)
+        self.assertEqual(sorted((v.rule, v.path) for v in found), [
+            ("flat", F + "routes.ts"), ("mirror", F + "use-cases/refund.test.ts"),
+            ("sections", F + "domain/order.ts")])
 
 
 if __name__ == "__main__":
