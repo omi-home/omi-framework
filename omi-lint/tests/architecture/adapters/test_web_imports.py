@@ -148,6 +148,10 @@ class FetchCalls(unittest.TestCase):
     def test_fetch_in_mid_line_comment_is_reported(self):
         self.assertEqual(R.fetch_calls("x(); /* fetch(a) */"), [1])
 
+    def test_blanked_bracket_is_a_call(self):
+        text = "const r = /https?:\\/\\//.test(u) ? await fetch(u) : null;\nif (r) {\n}"
+        self.assertEqual(R.fetch_calls(text), [1])
+
 
 class Aliases(unittest.TestCase):
     def test_reads_tsconfig(self):

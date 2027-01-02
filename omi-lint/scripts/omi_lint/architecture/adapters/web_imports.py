@@ -99,6 +99,8 @@ class WebImports:
 
     @staticmethod
     def _is_call(clean: str, start: int, end: int) -> bool:
+        if clean[end - 1] != "(":
+            return True   # the bracket itself was blanked: the reading is wrong, report the line
         close = _closing(clean, end - 1)
         if close is None:
             return True
