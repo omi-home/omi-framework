@@ -50,6 +50,7 @@ class TypescriptFlatTest(unittest.TestCase):
         for rel, home in [
             (F + "routes.ts", "orders"), (F + "utils/x.ts", "orders"), (F + "ports.js", "orders"),
             (F + "ports.tsx", "orders"), (F + "ports/order.ts", "orders"),
+            ("src/features/x.ts", "<feature>"),
             ("src/shared/x.ts", "shared"), ("src/shared/ports.js", "shared"),
         ]:
             with self.subTest(rel=rel):

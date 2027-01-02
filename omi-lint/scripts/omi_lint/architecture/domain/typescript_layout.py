@@ -46,4 +46,7 @@ def typescript_flat_fix(rel: str, stack: str) -> str | None:
         return None
     if place.layer in TYPESCRIPT_LAYERS or (place.layer == "ports" and rel.endswith("/" + _PORTS_FILE)):
         return None
-    return f"move into {place.feature or 'shared'}/{_LAYER_FIX}"
+    home = place.feature or "shared"
+    if place.area == "feature" and len(_parts(rel)) == 3:
+        home = "<feature>"
+    return f"move into {home}/{_LAYER_FIX}"
