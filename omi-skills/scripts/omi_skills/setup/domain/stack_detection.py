@@ -32,13 +32,13 @@ def _web_stack(files: set[str], package: dict | None) -> tuple[str | None, str]:
         return None, ""
     if package is None:
         return None, "package.json is not a valid JSON object"
-    if package.get("workspaces") or "pnpm-workspace.yaml" in files:
-        return None, "the root of a package workspace, not an app"
     deps = _deps(package)
     if "next" in deps:
         return "nextjs", ""
     if "react" in deps:
         return "react", ""
+    if package.get("workspaces") or "pnpm-workspace.yaml" in files:
+        return None, "the root of a package workspace, not an app"
     if deps.keys() & set(NO_STACK_WEB):
         return None, "package.json of a web framework that has no stack"
     if "typescript" in deps or "tsconfig.json" in files:

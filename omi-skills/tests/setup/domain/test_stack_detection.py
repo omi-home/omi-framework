@@ -53,6 +53,25 @@ class StackDetection(unittest.TestCase):
                 self.assertEqual(_stack_of(files, pkg, False),
                                  (None, "the root of a package workspace, not an app"))
 
+    def test_stack_of_next_keeps_its_stack_with_pnpm_workspace_settings(self):
+        # Catches: a Next.js app with a pnpm-workspace.yaml holding only settings left out.
+        self.assertEqual(_stack_of({"package.json", "pnpm-workspace.yaml"},
+                                   {"dependencies": {"next": "15", "react": "19"}}, False),
+                         ("nextjs", ""))
+
+    def test_stack_of_react_keeps_its_stack_with_workspaces(self):
+        # Catches: a React root app with a workspaces field left out.
+        self.assertEqual(_stack_of({"package.json"},
+                                   {"workspaces": ["packages/*"], "dependencies": {"react": "19"}}, False),
+                         ("react", ""))
+
+    def test_stack_of_typescript_with_workspaces_is_left_out(self):
+        # Catches: a TypeScript workspace root proposed as an app.
+        self.assertEqual(_stack_of({"package.json"},
+                                   {"workspaces": ["packages/*"],
+                                    "devDependencies": {"typescript": "5"}}, False),
+                         (None, "the root of a package workspace, not an app"))
+
     def test_stack_of_web_framework_without_a_stack_left_out(self):
         # Catches: a front-end framework with no omi stack registered as a TypeScript API.
         for dep in ("vue", "svelte", "@angular/core", "solid-js", "astro", "nuxt"):
