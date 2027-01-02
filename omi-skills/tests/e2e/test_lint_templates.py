@@ -119,7 +119,7 @@ class LintTemplates(unittest.TestCase):
         layers = {p.split("\n", 1)[0]: p for p in parts}
         refused = {"domain": ("use-cases", "adapters"), "ports": ("use-cases", "adapters"),
                    "use-cases": ("adapters",), "adapters": ()}
-        self.assertEqual(_list(text, "ENTRY"), ["**/entry", "**/entry/**"])
+        self.assertIn('const ENTRY = ["**/entry/**"];', text)
         for name, folders in refused.items():
             for folder in folders:
                 self.assertIn(f'layer("{folder}")', layers[name], name)
