@@ -61,8 +61,6 @@ def _stack_of(files: set[str], package: dict | None, has_src: bool,
               has_app_below: bool = False) -> tuple[str | None, str]:
     """(stack, reason); stack None with a reason when the folder is a project of no supported stack."""
     web, reason = _web_stack(files, package)
-    if web == "typescript" and _package_of_tools(package, has_src, has_app_below):
-        return None, TOOLS_REASON
     backend = None
     if "go.mod" in files:
         backend = "go"
@@ -76,6 +74,8 @@ def _stack_of(files: set[str], package: dict | None, has_src: bool,
         return backend, f"also a {web} app in the same folder; one stack per path, move it or add it by hand"
     if backend:
         return backend, ""
+    if web == "typescript" and _package_of_tools(package, has_src, has_app_below):
+        return None, TOOLS_REASON
     return web, reason
 
 

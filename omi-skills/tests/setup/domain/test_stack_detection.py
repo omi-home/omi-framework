@@ -101,6 +101,15 @@ class StackDetection(unittest.TestCase):
         self.assertEqual(_stack_of({"package.json"}, {"devDependencies": {"typescript": "5"}}, False, True),
                          (None, "a package.json of tools, with the apps below it"))
 
+    def test_stack_of_backend_wins_over_tools_package(self):
+        # Catches: the tools rule hiding a backend sharing a folder with a tools package.json.
+        for marker, stack in (("go.mod", "go"), ("pyproject.toml", "python")):
+            with self.subTest(marker=marker):
+                self.assertEqual(_stack_of({marker, "package.json"},
+                                           {"devDependencies": {"typescript": "5"}}, False, True),
+                                 (stack, "also a typescript app in the same folder; "
+                                         "one stack per path, move it or add it by hand"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -303,6 +303,22 @@ class Detect(unittest.TestCase):
         self.assertIn(".: left out (a package.json of tools, with the apps below it)", result["notes"])
         self.assertEqual(result["config"]["apps"], [{"path": "services/api", "stack": "python"}])
 
+    def test_detect_backend_beside_tools_package_keeps_its_stack(self):
+        # Catches: the tools rule hiding a Go or Python app beside a package.json of tools.
+        for backend_file, stack in (("go.mod", "go"), ("pyproject.toml", "python")):
+            with self.subTest(backend_file=backend_file):
+                root = make_project(Path(self.tmp) / stack, None, {
+                    "package.json": json.dumps({"devDependencies": {"typescript": "6", "eslint": "9"}}),
+                    backend_file: "",
+                    "web/package.json": json.dumps({"dependencies": {"react": "19"}}),
+                })
+                result = detect(root, self.tree)
+                self.assertEqual({a["path"]: a["stack"] for a in result["config"]["apps"]},
+                                 {".": stack, "web": "react"})
+                self.assertIn(".: also a typescript app in the same folder; "
+                              "one stack per path, move it or add it by hand", result["notes"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
