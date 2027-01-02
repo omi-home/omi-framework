@@ -18,8 +18,9 @@ def detect(root, tree: ProjectTree) -> dict:
         package = tree.package(here) if "package.json" in files else None
         has_src = tree.is_dir(here / "src")
         prefix = "" if rel == "." else rel + "/"
-        has_app_below = any(p != rel and p.startswith(prefix) and _has_app_file(sub_files)
-                            for p, _, sub_files in folders)
+        has_app_below = package is not None and any(
+            p != rel and p.startswith(prefix) and _has_app_file(sub_files)
+            for p, _, sub_files in folders)
         stack, reason = _stack_of(files, package, has_src, has_app_below)
         if stack is None:
             if reason:
