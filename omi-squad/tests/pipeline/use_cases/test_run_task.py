@@ -914,6 +914,26 @@ class AfterQuota(PipelineBase):
         self.assertEqual((stop.detail, rounds, saved), ("gate reached", [], None))
         self.assertEqual({row["key"] for row in self.board.call("locks")}, {"OMI-2"})
 
+    def test_a_quota_stop_at_the_review_sends_no_engineer_for_a_proof(self):
+        # Catches: the run that goes on at the gate after a quota stop at the review resuming the engineer
+        # to ask for a proof or a lint return, though the gate has passed already and none may run.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self._quota_state("review")
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: DONE\nRulings: none\n", encoding="utf-8")
+        reached = Stop("OMI-2", "findings", "runs/OMI-2/review.md")
+        with mock.patch.object(run_task_use, "review", return_value=reached):
+            stop, rounds, _ = self._run(resumed=Outcome("infra", "stop here"), gates=[True])
+        self.assertEqual((stop.kind, stop.detail), ("findings", "runs/OMI-2/review.md"))
+        self.assertEqual(rounds, [])   # gate, then review: no engineer run added
+
+    def test_a_quota_stop_at_the_review_sends_a_failed_gate_to_the_engineer(self):
+        # The gate on that way fails: its fix round goes to the engineer as always.
+        self.board.call("edit", "OMI-2", "--risk", "medium")
+        self._quota_state("review")
+        (self.fake.runs("OMI-2") / "report.md").write_text("Status: DONE\nRulings: none\n", encoding="utf-8")
+        stop, rounds, _ = self._run(gates=[False])
+        self.assertEqual((stop.kind, rounds), ("infra", [("/runs/OMI-2/gate-fail-1.md", None)]))
+
     def test_undone_report_starts_over(self):
         # Catches: unfinished work sent to the gate.
         self._quota_state("gate")

@@ -216,6 +216,9 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         p.state.save(key, state)
     # No engineer runs at this start: `run --profile` holds for its next counted round, and the later ones prefer it.
     named = profile if after_quota == "gate" else None
+    # A quota stop at `review` passed the gate already: no engineer runs on the way back to it, also not
+    # for a proof or a lint return; the stages `gate` and `fixing`, and a gate failure's fix rounds, keep both.
+    from_review = after_quota == "gate" and p.state.load(key).get("stage_before_wait") == "review"
     reset = None
     nudges_before = p.state.load(key).get("report_nudges", 0)
     returns_before = p.state.load(key).get("lint_returns", 0)
@@ -301,6 +304,8 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
         elif start == "gate" and gate_result is not None:
             ok, text, outside, stop = gate_result
             gate_result = None   # the manual gate's result feeds only the first loop iteration
+        elif from_review:
+            ok, text, outside, stop = gate(p, sq, key)   # the gate passed already: no engineer before it
         else:
             asked = profile if start == "recover" else named
             stop = _nudge_proof(p, sq, key, asked) \
@@ -309,6 +314,7 @@ def run_task(p: Ports, sq: Squad, key: str, start: str = "dispatch", profile: st
                 return done(stop)
             ok, text, outside, stop = gate(p, sq, key)
         gated = False
+        from_review = False
         if not ok:
             if stop is not None and stop.kind == "uncollected":
                 return done(stop)
